@@ -8,10 +8,16 @@ import {
     listarMensagens,
     marcarComoLido,
     mudarStatus,
+    apagarContato,
 } from "./contacts.js";
-import { salvarMensagemSaida } from "./messages.js";
+import { salvarMensagemSaida, apagarMensagem } from "./messages.js";
 import { normalizarTelefone } from "./phone.js";
-import { avisarNovaMensagem, avisarContatoAtualizado } from "./avisos.js";
+import {
+    avisarNovaMensagem,
+    avisarContatoAtualizado,
+    avisarContatoRemovido,
+    avisarMensagemRemovida,
+} from "./avisos.js";
 
 export const crm = Router();
 
@@ -26,10 +32,12 @@ function lerCursorOpcional(valor) {
     return { ok: Boolean(cursor), cursor };
 }
 
-crm.param("id", (req, res, next, id) => {
+function validarId(req, res, next, id) {
     if (/^\d{1,18}$/.test(id)) return next();
     res.status(400).json({ erros: ["id inválido"] });
-});
+}
+crm.param("id", validarId);
+crm.param("mensagemId", validarId);
 
 crm.get("/contacts", async (req, res) => {
     const {
@@ -89,7 +97,7 @@ crm.post("/contacts/:id/messages", async (req, res) => {
     const resultado = await salvarMensagemSaida(req.params.id, texto);
     if (!resultado)
         return res.status(404).json({ erros: ["contato não encontrado"] });
-    avisarNovaMensagem(resultado);
+    avisarNovaMensagem(resultado); 
     res.status(201).json(resultado);
 });
 
@@ -113,6 +121,25 @@ crm.patch("/contacts/:id", async (req, res) => {
         return res.status(404).json({ erros: ["contato não encontrado"] });
     avisarContatoAtualizado(contato);
     res.json(contato);
+});
+
+crm.delete("/contacts/:id", async (req, res) => {
+    const contato = await apagarContato(req.params.id);
+    if (!contato)
+        return res.status(404).json({ erros: ["contato não encontrado"] });
+    avisarContatoRemovido(contato);
+    res.status(204).end();
+});
+
+crm.delete("/contacts/:id/messages/:mensagemId", async (req, res) => {
+    const resultado = await apagarMensagem(
+        req.params.id,
+        req.params.mensagemId,
+    );
+    if (!resultado)
+        return res.status(404).json({ erros: ["mensagem não encontrada"] });
+    avisarMensagemRemovida(req.params.mensagemId, resultado);
+    res.json(resultado);
 });
 
 crm.get("/simulator/messages", async (req, res) => {

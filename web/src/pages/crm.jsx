@@ -12,9 +12,6 @@ const ROTULO_STATUS = Object.fromEntries(
     STATUS.map((s) => [s.valor, s.rotulo]),
 );
 
-/* ---------- Funções de apoio ---------- */
-
-// Conversa mais recente no topo (igual ao back-end)
 function ordenarContatos(lista) {
     return [...lista].sort(
         (a, b) =>
@@ -23,7 +20,6 @@ function ordenarContatos(lista) {
     );
 }
 
-// O contato aparece na lista com o filtro atual?
 function combinaComFiltro(contato, { busca, status }) {
     if (status && contato.status !== status) return false;
     if (!busca) return true;
@@ -34,7 +30,6 @@ function combinaComFiltro(contato, { busca, status }) {
     );
 }
 
-// Atualiza um contato na lista: sobe para o topo, ou sai se não combina mais com o filtro
 function atualizarLista(lista, contato, filtro) {
     const semEle = lista.filter((c) => c.id !== contato.id);
     return combinaComFiltro(contato, filtro)
@@ -64,7 +59,6 @@ function juntar(atuais, novas) {
     );
 }
 
-// Hoje: mostra a hora. Outro dia: mostra a data.
 function formatarQuando(data) {
     if (!data) return "";
     const d = new Date(data);
@@ -94,8 +88,6 @@ function Avatar({ contato, pequeno }) {
     );
 }
 
-/* ---------- Página ---------- */
-
 export default function Crm() {
     const [buscaDigitada, setBuscaDigitada] = useState("");
     const [filtro, setFiltro] = useState({ busca: "", status: "" });
@@ -107,13 +99,11 @@ export default function Crm() {
     const [mensagens, setMensagens] = useState([]);
     const [cursorMensagens, setCursorMensagens] = useState(null);
 
-    // Os avisos em tempo real chegam fora do React: as "refs" guardam o valor atual
     const filtroRef = useRef(filtro);
     const abertoRef = useRef(null);
     filtroRef.current = filtro;
     abertoRef.current = contatoAberto?.id ?? null;
 
-    // Espera a pessoa parar de digitar (300 ms) antes de buscar
     useEffect(() => {
         const espera = setTimeout(
             () => setFiltro((f) => ({ ...f, busca: buscaDigitada.trim() })),
@@ -160,12 +150,20 @@ export default function Crm() {
         setCursorMensagens(dados.proximoCursor);
     }, []);
 
-    // Atualiza o contato na lista e, se for o que está aberto, no topo da conversa
     const aplicarContato = useCallback((contato) => {
         setContatos((lista) =>
             atualizarLista(lista, contato, filtroRef.current),
         );
         if (abertoRef.current === contato.id) setContatoAberto(contato);
+    }, []);
+
+    const removerContatoDaTela = useCallback((id) => {
+        setContatos((lista) => lista.filter((c) => c.id !== id));
+        if (abertoRef.current === id) {
+            abertoRef.current = null;
+            setContatoAberto(null);
+            setMensagens([]);
+        }
     }, []);
 
     async function abrirContato(contato) {
@@ -189,7 +187,6 @@ export default function Crm() {
             carregarMensagens(abertoRef.current).catch(() => {});
     };
 
-    // Tempo real
     useEffect(() => {
         const socket = conectarSocket();
 
@@ -218,8 +215,18 @@ export default function Crm() {
 
         socket.on("contato:atualizado", aplicarContato);
 
+        socket.on("contato:removido", ({ id }) => removerContatoDaTela(id));
+        socket.on("mensagem:removida", ({ mensagemId, contato }) => {
+            if (abertoRef.current === contato.id) {
+                setMensagens((atuais) =>
+                    atuais.filter((m) => m.id !== mensagemId),
+                );
+            }
+            aplicarContato(contato);
+        });
+
         return () => socket.close();
-    }, [aplicarContato]);
+    }, [aplicarContato, removerContatoDaTela]);
 
     async function responder(texto) {
         const id = contatoAberto.id;
@@ -261,6 +268,39 @@ export default function Crm() {
             atuais.filter((m) => m.chave !== mensagem.chave),
         );
         responder(mensagem.body);
+    }
+
+    async function apagarConversa() {
+        const { id, name } = contatoAberto;
+        if (
+            !window.confirm(
+                `Apagar a conversa com ${name}? Todas as mensagens serão apagadas.`,
+            )
+        )
+            return;
+        try {
+            await chamarApi(`/api/contacts/${id}`, { method: "DELETE" });
+            removerContatoDaTela(id);
+        } catch (erro) {
+            window.alert(`Não foi possível apagar: ${erro.message}`);
+        }
+    }
+
+    async function apagarUmaMensagem(mensagem) {
+        if (!window.confirm("Apagar esta mensagem?")) return;
+        try {
+            const { contato, contatoRemovido } = await chamarApi(
+                `/api/contacts/${contatoAberto.id}/messages/${mensagem.id}`,
+                { method: "DELETE" },
+            );
+            if (contatoRemovido) return removerContatoDaTela(contato.id); // era a última mensagem
+            setMensagens((atuais) =>
+                atuais.filter((m) => m.id !== mensagem.id),
+            );
+            aplicarContato(contato);
+        } catch (erro) {
+            window.alert(`Não foi possível apagar: ${erro.message}`);
+        }
     }
 
     async function mudarStatus(status) {
@@ -345,6 +385,8 @@ export default function Crm() {
                         onResponder={responder}
                         onReenviar={reenviar}
                         onMudarStatus={mudarStatus}
+                        onApagarConversa={apagarConversa}
+                        onApagarMensagem={apagarUmaMensagem}
                     />
                 ) : (
                     <div className="crm-nada">
@@ -356,8 +398,6 @@ export default function Crm() {
         </div>
     );
 }
-
-/* ---------- Item da lista ---------- */
 
 function ItemContato({ contato, ativo, onAbrir }) {
     return (
@@ -398,8 +438,6 @@ function ItemContato({ contato, ativo, onAbrir }) {
     );
 }
 
-/* ---------- Conversa aberta ---------- */
-
 function Conversa({
     contato,
     mensagens,
@@ -408,12 +446,13 @@ function Conversa({
     onResponder,
     onReenviar,
     onMudarStatus,
+    onApagarConversa,
+    onApagarMensagem,
 }) {
     const [texto, setTexto] = useState("");
     const fimDaLista = useRef(null);
     const ultima = mensagens.at(-1)?.chave;
 
-    // Rola para baixo só quando chega mensagem nova (não ao carregar as antigas)
     useEffect(() => {
         fimDaLista.current?.scrollIntoView({ behavior: "smooth" });
     }, [ultima]);
@@ -464,6 +503,14 @@ function Conversa({
                         </button>
                     ))}
                 </div>
+                <button
+                    type="button"
+                    className="crm-apagar-conversa"
+                    onClick={onApagarConversa}
+                    title="Apagar conversa"
+                >
+                    🗑
+                </button>
             </header>
 
             <main className="crm-mensagens">
@@ -497,6 +544,16 @@ function Conversa({
                                 </span>
                             )}
                         </span>
+                        {m.id && (
+                            <button
+                                type="button"
+                                className="crm-apagar-msg"
+                                onClick={() => onApagarMensagem(m)}
+                                title="Apagar mensagem"
+                            >
+                                🗑
+                            </button>
+                        )}
                         {m.estado === "erro" && (
                             <button
                                 type="button"

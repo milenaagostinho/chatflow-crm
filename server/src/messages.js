@@ -84,3 +84,29 @@ export function salvarMensagemSaida(contatoId, texto) {
         return { mensagem, contato };
     });
 }
+
+export function apagarMensagem(contatoId, mensagemId) {
+  return emTransacao(async (db) => {
+    const { rowCount } = await db.query(
+      'DELETE FROM messages WHERE id = $1 AND contact_id = $2', [mensagemId, contatoId]);
+    if (!rowCount) return null;
+
+    // Qual é a mensagem mais recente que sobrou?
+    const { rows: [ultima] } = await db.query(
+      `SELECT body, sent_at FROM messages WHERE contact_id = $1
+        ORDER BY sent_at DESC, id DESC LIMIT 1`, [contatoId]);
+
+    if (!ultima) {
+      const { rows: [contato] } = await db.query(
+        'DELETE FROM contacts WHERE id = $1 RETURNING id, phone', [contatoId]);
+      return { contatoRemovido: true, contato };
+    }
+
+    const { rows: [contato] } = await db.query(
+      `UPDATE contacts SET last_message_at = $2, last_message_preview = left($3, 120), updated_at = now()
+        WHERE id = $1
+        RETURNING id, phone, name, status, unread_count, last_message_at, last_message_preview, created_at`,
+      [contatoId, ultima.sent_at, ultima.body]);
+    return { contatoRemovido: false, contato };
+  });
+}

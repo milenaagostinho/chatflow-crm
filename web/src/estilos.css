@@ -6,6 +6,9 @@
   --texto: #3b3b45;
   --texto-suave: #9a9aa6;
   --cinza-claro: #f6f7fb;
+  --verde: #1f9d55;    --verde-claro: #e3f6ea;
+  --laranja: #e8710a;  --laranja-claro: #fff0e0;
+  --vermelho: #d93025; --vermelho-claro: #fde8e8;
 }
 
 * { box-sizing: border-box; }
@@ -189,9 +192,9 @@ body { margin: 0; font-family: 'Roboto', system-ui, -apple-system, 'Segoe UI', s
 
 /* Etiquetas de status */
 .crm-status { align-self: flex-start; margin-top: 3px; font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 10px; text-transform: uppercase; letter-spacing: .04em; }
-.crm-status.novo { background: #fff4d6; color: #b07d00; }
-.crm-status.em_atendimento { background: #ede5f7; color: var(--roxo); }
-.crm-status.fechado { background: #e6f6ec; color: #2e8b57; }
+.crm-status.novo { background: var(--verde-claro); color: var(--verde); }
+.crm-status.em_atendimento { background: var(--laranja-claro); color: var(--laranja); }
+.crm-status.fechado { background: var(--vermelho-claro); color: var(--vermelho); }
 
 .crm-avatar {
   width: 42px; height: 42px; border-radius: 50%; flex-shrink: 0;
@@ -223,9 +226,10 @@ body { margin: 0; font-family: 'Roboto', system-ui, -apple-system, 'Segoe UI', s
 }
 .crm-seletor-status button + button { border-left: 1px solid #e3dcef; }
 .crm-seletor-status button:hover { background: #faf8fd; }
-.crm-seletor-status button.ativo.novo { background: #fff4d6; color: #b07d00; font-weight: 600; }
-.crm-seletor-status button.ativo.em_atendimento { background: var(--roxo); color: #fff; font-weight: 600; }
-.crm-seletor-status button.ativo.fechado { background: #e6f6ec; color: #2e8b57; font-weight: 600; }
+.crm-seletor-status button.ativo { color: #fff; font-weight: 600; }
+.crm-seletor-status button.ativo.novo { background: var(--verde); }
+.crm-seletor-status button.ativo.em_atendimento { background: var(--laranja); }
+.crm-seletor-status button.ativo.fechado { background: var(--vermelho); }
 
 .crm-mensagens {
   flex: 1; overflow-y: auto; padding: 20px 24px 12px; display: flex; flex-direction: column; gap: 10px;
@@ -252,3 +256,21 @@ body { margin: 0; font-family: 'Roboto', system-ui, -apple-system, 'Segoe UI', s
   .crm { grid-template-columns: 1fr; grid-template-rows: 45vh 1fr; height: auto; min-height: 100vh; }
   .crm-seletor-status button { padding: 6px 8px; }
 }
+
+/* ---------- Apagar ---------- */
+.crm-apagar-conversa {
+  width: 36px; height: 36px; border: 1px solid #f3d3d3; border-radius: 50%; background: #fff;
+  cursor: pointer; font-size: 15px; filter: grayscale(1); opacity: .6; transition: all .15s;
+}
+.crm-apagar-conversa:hover { filter: none; opacity: 1; background: var(--vermelho-claro); }
+
+/* Lixeira de cada mensagem: só aparece ao passar o mouse */
+.crm-apagar-msg {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  width: 26px; height: 26px; border: 0; border-radius: 50%; background: #fff; cursor: pointer;
+  font-size: 12px; box-shadow: 0 1px 4px rgba(0, 0, 0, .15); opacity: 0; transition: opacity .15s;
+}
+.crm-balao.deles .crm-apagar-msg { right: -34px; }
+.crm-balao.minha .crm-apagar-msg { left: -34px; }
+.crm-balao:hover .crm-apagar-msg, .crm-apagar-msg:focus { opacity: 1; }
+.crm-apagar-msg:hover { background: var(--vermelho-claro); }

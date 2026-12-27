@@ -132,6 +132,10 @@ function Conversa({ perfil, onSair }) {
         socket.on("disconnect", () => setConectado(false));
         socket.on("mensagem:nova", ({ mensagem }) => {
             setMensagens((atuais) => juntar(atuais, [doServidor(mensagem)]));
+            socket.on('mensagem:removida', ({ mensagemId }) => {
+            setMensagens((atuais) => atuais.filter((m) => m.id !== mensagemId));
+    });
+    socket.on('conversa:apagada', () => setMensagens([]));
         });
 
         return () => socket.close();

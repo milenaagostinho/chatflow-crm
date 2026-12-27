@@ -129,3 +129,9 @@ export async function mudarStatus(id, status) {
     );
     return contato ?? null;
 }
+
+export async function apagarContato(id) {
+  const { rows: [contato] } = await pool.query(
+    'DELETE FROM contacts WHERE id = $1 RETURNING id, phone', [id]);
+  return contato ?? null;
+}

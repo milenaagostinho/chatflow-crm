@@ -16,3 +16,17 @@ export function avisarNovaMensagem({ mensagem, contato }) {
 export function avisarContatoAtualizado(contato) {
     emissor.to(SALA_CRM).emit("contato:atualizado", contato);
 }
+
+export function avisarContatoRemovido(contato) {
+  emissor.to(SALA_CRM).emit('contato:removido', { id: contato.id });
+  emissor.to(salaTelefone(contato.phone)).emit('conversa:apagada', {});
+}
+
+export function avisarMensagemRemovida(mensagemId, { contato, contatoRemovido }) {
+  if (contatoRemovido) {
+    avisarContatoRemovido(contato);
+    return;
+  }
+  emissor.to(SALA_CRM).emit('mensagem:removida', { mensagemId, contato });
+  emissor.to(salaTelefone(contato.phone)).emit('mensagem:removida', { mensagemId });
+}
