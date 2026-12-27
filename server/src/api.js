@@ -1,6 +1,7 @@
 import { iniciarTempoReal } from "./realtime.js";
 import express from "express";
 import { randomUUID } from "node:crypto";
+import { hostname } from 'node:os';
 import { filaMensagens } from "./queue.js";
 import { normalizarTelefone } from "./phone.js";
 import { pool } from "./db.js";
@@ -25,7 +26,7 @@ app.get("/health", async (req, res) => {
         comTempoLimite(filaMensagens.getJobCounts("wait", "active", "failed")),
         comTempoLimite(pool.query("SELECT 1")),
     ]);
-    res.json({ ok: true, fila });
+    res.json({ ok: true, servidor: hostname(), fila });
 });
 
 app.post("/webhooks/whatsapp", async (req, res) => {
@@ -35,7 +36,6 @@ app.post("/webhooks/whatsapp", async (req, res) => {
     const nome = typeof name === "string" ? name.trim() : "";
     const texto = typeof text === "string" ? text.trim() : "";
     const idExterno = externalId ?? randomUUID();
-    // Relógio do celular pode estar adiantado: horário no futuro vira "agora"
     const agora = new Date();
     let enviadoEm = sentAt ? new Date(sentAt) : agora;
     if (enviadoEm > agora) enviadoEm = agora;
@@ -61,7 +61,7 @@ app.post("/webhooks/whatsapp", async (req, res) => {
                 text: texto,
                 sentAt: enviadoEm.toISOString(),
             },
-            { jobId: `in-${idExterno}` }, // mesma mensagem = mesma tarefa = não duplica
+            { jobId: `in-${idExterno}` }, 
         ),
     );
 
