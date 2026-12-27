@@ -1,52 +1,143 @@
+/* ============ Base ============ */
+:root {
+  --roxo: #7e57a6;          /* cor principal */
+  --roxo-escuro: #6a4690;
+  --roxo-fundo: #7f56a3;    /* fundo da página */
+  --texto: #3b3b45;
+  --texto-suave: #9a9aa6;
+  --cinza-claro: #f6f7fb;
+}
+
 * { box-sizing: border-box; }
-body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #111b21; }
+body { margin: 0; font-family: 'Roboto', system-ui, -apple-system, 'Segoe UI', sans-serif; color: var(--texto); }
 
 /* Página inicial */
 .inicio { max-width: 420px; margin: 80px auto; padding: 0 20px; display: flex; flex-direction: column; gap: 12px; }
-.inicio a { padding: 14px 18px; border-radius: 10px; background: #f0f2f5; color: inherit; text-decoration: none; font-weight: 600; }
-.inicio a:hover { background: #e2e6ea; }
+.inicio a { padding: 14px 18px; border-radius: 10px; background: #f0eef6; color: inherit; text-decoration: none; font-weight: 600; }
+.inicio a:hover { background: #e4def0; }
 
-/* ---------- Simulador ---------- */
-.sim-fundo { min-height: 100vh; display: grid; place-items: center; background: #d1d7db; padding: 16px; }
+/* ============ Simulador ============ */
+.sim-fundo { min-height: 100vh; display: grid; place-items: center; background: var(--roxo-fundo); padding: 16px; }
+
+/* O "celular": cartão branco com sombra */
 .sim-celular {
-  width: 100%; max-width: 400px; height: min(760px, calc(100vh - 32px));
+  width: 100%; max-width: 380px; height: min(700px, calc(100vh - 32px));
   display: flex; flex-direction: column; overflow: hidden;
-  background: #efeae2; border-radius: 24px; box-shadow: 0 10px 40px rgba(0, 0, 0, .2);
+  background: #fff; border-radius: 4px;
+  box-shadow: 0 18px 40px rgba(40, 20, 70, .35);
 }
 
-/* Tela de entrada */
-.sim-entrada { background: #fff; padding: 32px 28px; gap: 14px; justify-content: center; }
-.sim-entrada h1 { margin: 0; font-size: 22px; }
-.sim-entrada p { margin: 0; color: #54656f; }
-.sim-logo { font-size: 44px; }
-.sim-entrada label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 600; }
-.sim-entrada input { padding: 12px; border: 1px solid #d1d7db; border-radius: 10px; font-size: 16px; }
-.sim-entrada input:focus { outline: 2px solid #00a884; border-color: transparent; }
-.sim-entrada button { padding: 13px; border: 0; border-radius: 24px; background: #00a884; color: #fff; font-size: 16px; font-weight: 600; cursor: pointer; }
-.sim-entrada small { color: #667781; text-align: center; }
-.sim-erro { color: #d93025 !important; font-size: 14px; }
+/* ---------- Tela de entrada ---------- */
+.sim-entrada { padding: 36px 30px; gap: 16px; justify-content: center; }
+.sim-entrada h1 { margin: 0; font-size: 22px; font-weight: 500; color: var(--roxo); }
+.sim-entrada p { margin: 0; color: var(--texto-suave); font-size: 15px; }
+.sim-logo {
+  width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; font-size: 26px;
+  background: linear-gradient(135deg, #f7c548, #e8505b 50%, var(--roxo));
+}
+.sim-entrada label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--texto-suave); }
+.sim-entrada input {
+  padding: 12px 16px; border: 1px solid #e6e4ee; border-radius: 22px; font-size: 15px; color: var(--texto);
+  background: var(--cinza-claro);
+}
+.sim-entrada input:focus { outline: none; border-color: var(--roxo); background: #fff; }
+.sim-entrada button {
+  margin-top: 6px; padding: 13px; border: 0; border-radius: 4px; cursor: pointer;
+  background: var(--roxo); color: #fff; font-size: 15px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase;
+  box-shadow: 0 6px 14px rgba(126, 87, 166, .35);
+}
+.sim-entrada button:hover { background: var(--roxo-escuro); }
+.sim-entrada small { color: var(--texto-suave); text-align: center; }
+.sim-erro { color: #e8505b !important; font-size: 13px !important; }
 
-/* Conversa */
-.sim-topo { display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: #008069; color: #fff; }
-.sim-avatar { width: 40px; height: 40px; border-radius: 50%; background: #dfe5e7; color: #008069; display: grid; place-items: center; font-weight: 700; }
-.sim-titulo { flex: 1; display: flex; flex-direction: column; }
-.sim-titulo span { font-size: 13px; opacity: .85; }
-.sim-topo button { border: 1px solid rgba(255, 255, 255, .5); background: transparent; color: #fff; border-radius: 16px; padding: 6px 12px; cursor: pointer; }
-.sim-perfil { padding: 6px 16px; background: #fff8c5; font-size: 13px; text-align: center; color: #54656f; }
+/* ---------- Topo ---------- */
+.sim-topo {
+  display: flex; align-items: center; gap: 12px; padding: 14px 20px;
+  background: var(--roxo); color: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .15); z-index: 1;
+}
+.sim-avatar {
+  position: relative; width: 34px; height: 34px; border-radius: 50%; flex-shrink: 0;
+  display: grid; place-items: center; font-weight: 700; font-size: 14px; color: #fff;
+  background: linear-gradient(135deg, #f7c548, #e8505b 50%, #5b3a86);
+}
+/* bolinha verde de "online" */
+.sim-avatar::after {
+  content: ''; position: absolute; top: 0; right: -2px; width: 9px; height: 9px; border-radius: 50%;
+  background: #3ddc84; border: 2px solid var(--roxo);
+}
+.sim-titulo { flex: 1; display: flex; flex-direction: column; line-height: 1.2; }
+.sim-titulo strong { font-weight: 500; font-size: 17px; }
+.sim-titulo span { font-size: 12px; opacity: .75; }
+.sim-topo button {
+  border: 0; background: transparent; color: #fff; font-size: 13px; opacity: .8; cursor: pointer; padding: 4px 0;
+}
+.sim-topo button:hover { opacity: 1; }
 
-.sim-mensagens { flex: 1; overflow-y: auto; padding: 16px 12px; display: flex; flex-direction: column; gap: 6px; }
-.sim-vazio { margin: auto; color: #667781; background: #fff; padding: 8px 14px; border-radius: 8px; }
+.sim-perfil { padding: 6px 16px; background: #f3eff8; font-size: 12px; text-align: center; color: var(--texto-suave); }
 
-.sim-balao { max-width: 80%; padding: 6px 8px 4px 10px; border-radius: 8px; box-shadow: 0 1px .5px rgba(11, 20, 26, .13); }
+/* ---------- Mensagens ---------- */
+.sim-mensagens {
+  flex: 1; overflow-y: auto; padding: 20px 16px 12px 12px;
+  display: flex; flex-direction: column; gap: 10px; background: #fff;
+}
+.sim-vazio { margin: auto; color: var(--texto-suave); font-size: 14px; }
+
+.sim-balao {
+  position: relative; max-width: 78%; padding: 10px 16px; font-size: 14px; line-height: 1.45;
+  border-radius: 20px;
+}
 .sim-balao p { margin: 0; white-space: pre-wrap; word-wrap: break-word; }
-.sim-balao.minha { align-self: flex-end; background: #d9fdd3; border-top-right-radius: 0; }
-.sim-balao.deles { align-self: flex-start; background: #fff; border-top-left-radius: 0; }
-.sim-meta { display: flex; justify-content: flex-end; align-items: center; gap: 4px; font-size: 11px; color: #667781; margin-top: 2px; }
-.sim-estado.entregue { color: #53bdeb; font-weight: 700; }
-.sim-reenviar { margin-top: 4px; border: 0; background: none; color: #d93025; font-size: 12px; cursor: pointer; padding: 0; text-decoration: underline; }
 
-.sim-rodape { display: flex; gap: 8px; padding: 8px 10px; background: #f0f2f5; align-items: flex-end; }
-.sim-rodape textarea { flex: 1; resize: none; border: 0; border-radius: 20px; padding: 10px 14px; font: inherit; max-height: 120px; }
+/* Mensagem do próprio cliente: roxa, à direita, ✓✓ embaixo do balão */
+.sim-balao.minha {
+  align-self: flex-end; background: var(--roxo); color: #fff;
+  margin-bottom: 14px;
+}
+.sim-balao.minha .sim-meta { position: absolute; right: 6px; bottom: -17px; }
+
+/* Mensagem da empresa: branca com sombra suave, avatar à esquerda */
+.sim-balao.deles {
+  align-self: flex-start; background: #fff; color: var(--texto);
+  margin-left: 38px; box-shadow: 0 2px 12px rgba(60, 40, 100, .12);
+}
+.sim-balao.deles::before {
+  content: 'E'; position: absolute; left: -38px; bottom: 0;
+  width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 11px; font-weight: 700; color: #fff;
+  background: linear-gradient(135deg, #f7c548, #e8505b 50%, #5b3a86);
+}
+/* Em várias mensagens seguidas da empresa, o avatar aparece só na última */
+.sim-balao.deles:has(+ .sim-balao.deles)::before { visibility: hidden; }
+
+.sim-meta { display: flex; justify-content: flex-end; align-items: center; gap: 4px; font-size: 10px; color: var(--texto-suave); margin-top: 3px; }
+.sim-balao.deles .sim-meta { color: #b5b5c0; }
+.sim-estado { font-size: 11px; letter-spacing: -2px; }
+.sim-estado.entregue { color: var(--roxo); font-weight: 700; }
+.sim-reenviar {
+  position: absolute; right: 0; bottom: -34px; white-space: nowrap;
+  border: 0; background: none; color: #e8505b; font-size: 11px; cursor: pointer; padding: 0; text-decoration: underline;
+}
+.sim-balao.minha:has(.sim-reenviar) { margin-bottom: 34px; }
+
+/* ---------- Campo de digitar ---------- */
+.sim-rodape {
+  display: flex; gap: 8px; padding: 14px 16px 14px 22px; align-items: center;
+  background: var(--cinza-claro); border-top: 1px solid #eeeef4;
+}
+.sim-rodape textarea {
+  flex: 1; resize: none; border: 0; background: transparent; padding: 6px 0;
+  font: inherit; font-size: 15px; color: var(--texto); max-height: 120px;
+}
+.sim-rodape textarea::placeholder { color: #b9b9c4; letter-spacing: .02em; }
 .sim-rodape textarea:focus { outline: none; }
-.sim-rodape button { width: 44px; height: 44px; border: 0; border-radius: 50%; background: #00a884; color: #fff; font-size: 18px; cursor: pointer; }
-.sim-rodape button:disabled { background: #8696a0; cursor: default; }
+.sim-rodape button {
+  width: 36px; height: 36px; border: 0; background: transparent; cursor: pointer;
+  color: var(--roxo); font-size: 22px; line-height: 1; transition: transform .15s;
+}
+.sim-rodape button:hover:not(:disabled) { transform: translateX(2px); }
+.sim-rodape button:disabled { color: #c4c4cf; cursor: default; }
+
+/* Barra de rolagem fina e discreta */
+.sim-mensagens { scrollbar-width: thin; scrollbar-color: #d9d4e6 transparent; }
+.sim-mensagens::-webkit-scrollbar { width: 6px; }
+.sim-mensagens::-webkit-scrollbar-thumb { background: #d9d4e6; border-radius: 3px; }
