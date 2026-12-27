@@ -3,10 +3,11 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-  "api": "node --env-file-if-exists=../.env --watch src/api.js",
-  "worker": "node --env-file-if-exists=../.env --watch src/worker.js",
-  "migrate": "node --env-file-if-exists=../.env src/migrate.js"
-},
+    "api": "node --env-file-if-exists=../.env --watch src/api.js",
+    "worker": "node --env-file-if-exists=../.env --watch src/worker.js",
+    "migrate": "node --env-file-if-exists=../.env src/migrate.js",
+    "escutar": "node --env-file-if-exists=../.env scripts/escutar.js"
+  },
   "keywords": [],
   "author": "",
   "license": "ISC",

@@ -11,10 +11,10 @@ import {
 } from "./contacts.js";
 import { salvarMensagemSaida } from "./messages.js";
 import { normalizarTelefone } from "./phone.js";
+import { avisarNovaMensagem, avisarContatoAtualizado } from "./avisos.js";
 
 export const crm = Router();
 
-// Funções de apoio para validar o que chega na URL
 function lerLimite(valor, padrao) {
     const n = Number(valor ?? padrao);
     return Number.isInteger(n) && n >= 1 && n <= 100 ? n : null;
@@ -26,13 +26,11 @@ function lerCursorOpcional(valor) {
     return { ok: Boolean(cursor), cursor };
 }
 
-// Todo :id na URL precisa ser um número
 crm.param("id", (req, res, next, id) => {
     if (/^\d{1,18}$/.test(id)) return next();
     res.status(400).json({ erros: ["id inválido"] });
 });
 
-// Lista de contatos (com busca, filtro de status e paginação)
 crm.get("/contacts", async (req, res) => {
     const {
         busca,
@@ -62,7 +60,6 @@ crm.get("/contacts", async (req, res) => {
     );
 });
 
-// Um contato
 crm.get("/contacts/:id", async (req, res) => {
     const contato = await buscarContato(req.params.id);
     if (!contato)
@@ -70,7 +67,6 @@ crm.get("/contacts/:id", async (req, res) => {
     res.json(contato);
 });
 
-// Histórico da conversa (paginado, das mais novas para trás)
 crm.get("/contacts/:id/messages", async (req, res) => {
     const limite = lerLimite(req.query.limite, 50);
     const { ok, cursor } = lerCursorOpcional(req.query.cursor);
@@ -82,7 +78,6 @@ crm.get("/contacts/:id/messages", async (req, res) => {
     res.json(await listarMensagens(req.params.id, { cursor, limite }));
 });
 
-// Resposta do atendente
 crm.post("/contacts/:id/messages", async (req, res) => {
     const texto =
         typeof req.body?.text === "string" ? req.body.text.trim() : "";
@@ -94,19 +89,18 @@ crm.post("/contacts/:id/messages", async (req, res) => {
     const resultado = await salvarMensagemSaida(req.params.id, texto);
     if (!resultado)
         return res.status(404).json({ erros: ["contato não encontrado"] });
-    // Passo 7: aqui vamos avisar as telas em tempo real
+    avisarNovaMensagem(resultado);
     res.status(201).json(resultado);
 });
 
-// Marcar conversa como lida (quando o atendente abre o contato)
 crm.post("/contacts/:id/read", async (req, res) => {
     const contato = await marcarComoLido(req.params.id);
     if (!contato)
         return res.status(404).json({ erros: ["contato não encontrado"] });
+    avisarContatoAtualizado(contato);
     res.json(contato);
 });
 
-// Mudar o status do contato
 crm.patch("/contacts/:id", async (req, res) => {
     const status = req.body?.status;
     if (!STATUS_VALIDOS.includes(status)) {
@@ -117,10 +111,10 @@ crm.patch("/contacts/:id", async (req, res) => {
     const contato = await mudarStatus(req.params.id, status);
     if (!contato)
         return res.status(404).json({ erros: ["contato não encontrado"] });
+    avisarContatoAtualizado(contato);
     res.json(contato);
 });
 
-// Simulador: o "celular do cliente" busca a própria conversa pelo telefone
 crm.get("/simulator/messages", async (req, res) => {
     const telefone = normalizarTelefone(req.query.phone ?? "");
     if (!telefone) return res.status(400).json({ erros: ["phone inválido"] });
