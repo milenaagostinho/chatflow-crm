@@ -5,8 +5,6 @@ export const STATUS_VALIDOS = ["novo", "em_atendimento", "fechado"];
 const COLUNAS_CONTATO = `id, phone, name, status, unread_count,
   last_message_at, last_message_preview, created_at`;
 
-// Cursor: "marcador de página". Guarda a data e o id do último item mostrado,
-// para a próxima página começar exatamente dali.
 export function criarCursor(data, id) {
     return Buffer.from(`${new Date(data).toISOString()}|${id}`).toString(
         "base64url",
@@ -23,7 +21,6 @@ export function lerCursor(cursor) {
     return { data, id };
 }
 
-/** Lista de contatos do CRM, da conversa mais recente para a mais antiga. */
 export async function listarContatos({ busca, status, cursor, limite }) {
     const params = [];
     const filtros = ["last_message_at IS NOT NULL"];
@@ -44,13 +41,13 @@ export async function listarContatos({ busca, status, cursor, limite }) {
             `(last_message_at, id) < ($${params.length - 1}, $${params.length})`,
         );
     }
-    params.push(limite + 1); // pede 1 a mais só para saber se existe próxima página
+    params.push(limite + 1);
 
     const { rows } = await pool.query(
         `SELECT ${COLUNAS_CONTATO} FROM contacts
-      WHERE ${filtros.join(" AND ")}
-      ORDER BY last_message_at DESC NULLS LAST, id DESC
-      LIMIT $${params.length}`,
+        WHERE ${filtros.join(" AND ")}
+        ORDER BY last_message_at DESC NULLS LAST, id DESC
+        LIMIT $${params.length}`,
         params,
     );
 
@@ -85,7 +82,6 @@ export async function buscarContatoPorTelefone(telefone) {
     return contato ?? null;
 }
 
-/** Histórico de um contato. Busca das mais novas para trás e devolve em ordem de leitura. */
 export async function listarMensagens(contatoId, { cursor, limite }) {
     const params = [contatoId];
     let filtroCursor = "";
@@ -96,10 +92,10 @@ export async function listarMensagens(contatoId, { cursor, limite }) {
     params.push(limite + 1);
 
     const { rows } = await pool.query(
-        `SELECT id, contact_id, direction, body, sent_at FROM messages
-      WHERE contact_id = $1 ${filtroCursor}
-      ORDER BY sent_at DESC, id DESC
-      LIMIT $${params.length}`,
+        `SELECT id, contact_id, direction, body, external_id, sent_at FROM messages
+        WHERE contact_id = $1 ${filtroCursor}
+        ORDER BY sent_at DESC, id DESC
+        LIMIT $${params.length}`,
         params,
     );
 
@@ -107,7 +103,7 @@ export async function listarMensagens(contatoId, { cursor, limite }) {
     if (temMais) rows.pop();
     const maisAntiga = rows.at(-1);
     return {
-        mensagens: rows.reverse(), // da mais antiga para a mais nova, como num chat
+        mensagens: rows.reverse(),
         proximoCursor: temMais
             ? criarCursor(maisAntiga.sent_at, maisAntiga.id)
             : null,
