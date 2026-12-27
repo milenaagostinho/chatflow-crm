@@ -8,6 +8,10 @@ x-backend: &backend
     DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
     REDIS_URL: redis://redis:6379
     PORT: 3001
+    # IA (opcional): sem isso, o CRM usa a versão por regras
+    AI_BASE_URL: "${AI_BASE_URL:-}"
+    AI_API_KEY: "${AI_API_KEY:-}"
+    AI_MODEL: "${AI_MODEL:-}"
 
 services:
   postgres:

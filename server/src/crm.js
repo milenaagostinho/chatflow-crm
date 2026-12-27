@@ -12,6 +12,7 @@ import {
 } from "./contacts.js";
 import { salvarMensagemSaida, apagarMensagem } from "./messages.js";
 import { normalizarTelefone } from "./phone.js";
+import { analisarConversa, INTENCOES } from "./ia.js";
 import {
     avisarNovaMensagem,
     avisarContatoAtualizado,
@@ -97,7 +98,7 @@ crm.post("/contacts/:id/messages", async (req, res) => {
     const resultado = await salvarMensagemSaida(req.params.id, texto);
     if (!resultado)
         return res.status(404).json({ erros: ["contato não encontrado"] });
-    avisarNovaMensagem(resultado); 
+    avisarNovaMensagem(resultado);
     res.status(201).json(resultado);
 });
 
@@ -121,6 +122,22 @@ crm.patch("/contacts/:id", async (req, res) => {
         return res.status(404).json({ erros: ["contato não encontrado"] });
     avisarContatoAtualizado(contato);
     res.json(contato);
+});
+
+crm.post("/contacts/:id/ia", async (req, res) => {
+    const contato = await buscarContato(req.params.id);
+    if (!contato)
+        return res.status(404).json({ erros: ["contato não encontrado"] });
+
+    const { mensagens } = await listarMensagens(contato.id, {
+        cursor: null,
+        limite: 20,
+    });
+    if (!mensagens.length)
+        return res.status(400).json({ erros: ["conversa sem mensagens"] });
+
+    const analise = await analisarConversa(contato, mensagens);
+    res.json({ ...analise, intencaoRotulo: INTENCOES[analise.intencao] });
 });
 
 crm.delete("/contacts/:id", async (req, res) => {

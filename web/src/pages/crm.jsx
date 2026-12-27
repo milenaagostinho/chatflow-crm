@@ -450,9 +450,42 @@ function Conversa({
     onApagarMensagem,
 }) {
     const [texto, setTexto] = useState("");
+    const [selecionada, setSelecionada] = useState(null); // balão clicado (mostra "Apagar")
+    const [analise, setAnalise] = useState(null); // resultado da IA
+    const [analisando, setAnalisando] = useState(false);
     const fimDaLista = useRef(null);
+    const campoTexto = useRef(null);
     const ultima = mensagens.at(-1)?.chave;
 
+    // Trocou de conversa: limpa a seleção e a análise da IA
+    useEffect(() => {
+        setSelecionada(null);
+        setAnalise(null);
+    }, [contato.id]);
+
+    async function analisarComIa() {
+        setAnalisando(true);
+        try {
+            setAnalise(
+                await chamarApi(`/api/contacts/${contato.id}/ia`, {
+                    method: "POST",
+                }),
+            );
+        } catch (erro) {
+            setAnalise({ erro: erro.message });
+        } finally {
+            setAnalisando(false);
+        }
+    }
+
+    // A sugestão vai para o campo de texto: o atendente revisa antes de enviar
+    function usarSugestao() {
+        setTexto(analise.sugestao);
+        setAnalise(null);
+        campoTexto.current?.focus();
+    }
+
+    // Rola para baixo só quando chega mensagem nova (não ao carregar as antigas)
     useEffect(() => {
         fimDaLista.current?.scrollIntoView({ behavior: "smooth" });
     }, [ultima]);
@@ -484,6 +517,14 @@ function Conversa({
                     <strong>{contato.name}</strong>
                     <span>{formatarTelefone(contato.phone)}</span>
                 </div>
+                <button
+                    type="button"
+                    className="crm-ia-botao"
+                    onClick={analisarComIa}
+                    disabled={analisando}
+                >
+                    {analisando ? "Analisando..." : "✨ IA"}
+                </button>
                 <div
                     className="crm-seletor-status"
                     role="group"
@@ -513,7 +554,63 @@ function Conversa({
                 </button>
             </header>
 
-            <main className="crm-mensagens">
+            {analise && (
+                <div className="crm-ia-painel">
+                    {analise.erro ? (
+                        <div className="crm-ia-topo">
+                            <span>
+                                Não foi possível analisar: {analise.erro}
+                            </span>
+                            <button
+                                type="button"
+                                className="crm-ia-fechar"
+                                onClick={() => setAnalise(null)}
+                                aria-label="Fechar"
+                            >
+                                ✕
+                            </button>
+                        </div>
+                    ) : (
+                        <>
+                            <div className="crm-ia-topo">
+                                <span
+                                    className={`crm-ia-intencao ${analise.intencao}`}
+                                >
+                                    {analise.intencaoRotulo}
+                                </span>
+                                <span className="crm-ia-fonte">
+                                    {analise.fonte === "ia"
+                                        ? `✨ IA · ${analise.modelo}`
+                                        : `Regras · ${analise.aviso}`}
+                                </span>
+                                <button
+                                    type="button"
+                                    className="crm-ia-fechar"
+                                    onClick={() => setAnalise(null)}
+                                    aria-label="Fechar"
+                                >
+                                    ✕
+                                </button>
+                            </div>
+                            <p className="crm-ia-resumo">{analise.resumo}</p>
+                            <div className="crm-ia-sugestao">
+                                <p>{analise.sugestao}</p>
+                                <button type="button" onClick={usarSugestao}>
+                                    Usar sugestão
+                                </button>
+                            </div>
+                        </>
+                    )}
+                </div>
+            )}
+
+            {/* Clicar no fundo da conversa tira a seleção */}
+            <main
+                className="crm-mensagens"
+                onClick={(e) =>
+                    e.target === e.currentTarget && setSelecionada(null)
+                }
+            >
                 {temMaisAntigas && (
                     <button
                         type="button"
@@ -526,7 +623,13 @@ function Conversa({
                 {mensagens.map((m) => (
                     <div
                         key={m.chave}
-                        className={`crm-balao ${m.direction === "out" ? "minha" : "deles"}`}
+                        className={`crm-balao ${m.direction === "out" ? "minha" : "deles"} ${selecionada === m.chave ? "selecionada" : ""}`}
+                        onClick={() =>
+                            m.id &&
+                            setSelecionada((atual) =>
+                                atual === m.chave ? null : m.chave,
+                            )
+                        }
                     >
                         {m.direction === "in" && (
                             <Avatar contato={contato} pequeno />
@@ -544,14 +647,17 @@ function Conversa({
                                 </span>
                             )}
                         </span>
-                        {m.id && (
+                        {selecionada === m.chave && (
                             <button
                                 type="button"
                                 className="crm-apagar-msg"
-                                onClick={() => onApagarMensagem(m)}
-                                title="Apagar mensagem"
+                                onClick={(e) => {
+                                    e.stopPropagation(); // não deixa o clique "desselecionar" o balão
+                                    setSelecionada(null);
+                                    onApagarMensagem(m);
+                                }}
                             >
-                                🗑
+                                🗑 Apagar
                             </button>
                         )}
                         {m.estado === "erro" && (
@@ -570,6 +676,7 @@ function Conversa({
 
             <form className="sim-rodape" onSubmit={enviar}>
                 <textarea
+                    ref={campoTexto}
                     rows={1}
                     value={texto}
                     onChange={(e) => setTexto(e.target.value)}

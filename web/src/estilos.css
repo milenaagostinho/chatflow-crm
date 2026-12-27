@@ -274,3 +274,32 @@ body { margin: 0; font-family: 'Roboto', system-ui, -apple-system, 'Segoe UI', s
 .crm-balao.minha .crm-apagar-msg { left: -34px; }
 .crm-balao:hover .crm-apagar-msg, .crm-apagar-msg:focus { opacity: 1; }
 .crm-apagar-msg:hover { background: var(--vermelho-claro); }
+
+
+/* ---------- IA ---------- */
+.crm-ia-botao {
+  border: 1px solid #e3dcef; background: #fff; color: var(--roxo); border-radius: 18px;
+  padding: 7px 14px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.crm-ia-botao:hover:not(:disabled) { background: #f3eff8; }
+.crm-ia-botao:disabled { opacity: .6; cursor: wait; }
+
+.crm-ia-painel {
+  margin: 12px 20px 0; padding: 12px 14px; border-radius: 12px;
+  background: linear-gradient(135deg, #f6f1fc, #fdf6ff); border: 1px solid #e6dcf3;
+  display: flex; flex-direction: column; gap: 8px; animation: aparecer .2s ease-out;
+}
+.crm-ia-topo { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--texto-suave); }
+.crm-ia-fonte { flex: 1; font-size: 11px; }
+.crm-ia-fechar { border: 0; background: none; color: var(--texto-suave); cursor: pointer; font-size: 14px; }
+.crm-ia-intencao { font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 10px; background: #ede5f7; color: var(--roxo); text-transform: uppercase; letter-spacing: .04em; }
+.crm-ia-intencao.orcamento { background: var(--verde-claro); color: var(--verde); }
+.crm-ia-intencao.prazo { background: var(--laranja-claro); color: var(--laranja); }
+.crm-ia-intencao.reclamacao { background: var(--vermelho-claro); color: var(--vermelho); }
+.crm-ia-resumo { margin: 0; font-size: 13px; color: var(--texto); }
+.crm-ia-sugestao { display: flex; gap: 12px; align-items: center; background: #fff; border-radius: 10px; padding: 10px 12px; }
+.crm-ia-sugestao p { flex: 1; margin: 0; font-size: 13px; font-style: italic; color: var(--texto); }
+.crm-ia-sugestao button {
+  border: 0; border-radius: 16px; background: var(--roxo); color: #fff; padding: 7px 14px;
+  font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
