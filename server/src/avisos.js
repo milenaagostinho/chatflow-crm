@@ -13,6 +13,11 @@ export function avisarNovaMensagem({ mensagem, contato }) {
     emissor.to(salaTelefone(contato.phone)).emit("mensagem:nova", { mensagem });
 }
 
+// Transcrição pronta (ou com erro): só o CRM vê
+export function avisarMensagemAtualizada(mensagem) {
+    emissor.to(SALA_CRM).emit("mensagem:atualizada", { mensagem });
+}
+
 export function avisarContatoAtualizado(contato) {
     emissor.to(SALA_CRM).emit("contato:atualizado", contato);
 }
@@ -22,11 +27,17 @@ export function avisarContatoRemovido(contato) {
   emissor.to(salaTelefone(contato.phone)).emit('conversa:apagada', {});
 }
 
-export function avisarMensagemRemovida(mensagemId, { contato, contatoRemovido }) {
-  if (contatoRemovido) {
-    avisarContatoRemovido(contato);
-    return;
-  }
+export function avisarConversaApagada(contato) {
+  emissor.to(SALA_CRM).emit('conversa:apagada', contato);
+  emissor.to(salaTelefone(contato.phone)).emit('conversa:apagada', {});
+}
+
+export function avisarMensagemRemovida(mensagemId, { contato }) {
   emissor.to(SALA_CRM).emit('mensagem:removida', { mensagemId, contato });
   emissor.to(salaTelefone(contato.phone)).emit('mensagem:removida', { mensagemId });
+}
+
+// Notas e tarefas: a tela que estiver mostrando esse contato recarrega
+export function avisarFichaAtualizada(contatoId) {
+  emissor.to(SALA_CRM).emit('ficha:atualizada', { contatoId });
 }

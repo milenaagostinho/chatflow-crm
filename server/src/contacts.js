@@ -1,9 +1,12 @@
-import { pool } from "./db.js";
+import { pool, emTransacao } from "./db.js";
+import { COLUNAS_MENSAGEM } from "./midia.js";
 
 export const STATUS_VALIDOS = ["novo", "em_atendimento", "fechado"];
 
-const COLUNAS_CONTATO = `id, phone, name, status, unread_count,
-  last_message_at, last_message_preview, created_at`;
+export const COLUNAS_CONTATO = `id, phone, name, status, unread_count,
+  last_message_at, last_message_preview, created_at,
+  email, company, source, owner, deal_value::float8 AS deal_value, tags,
+  temperature, stage, stage_changed_at`;
 
 export function criarCursor(data, id) {
     return Buffer.from(`${new Date(data).toISOString()}|${id}`).toString(
@@ -92,7 +95,7 @@ export async function listarMensagens(contatoId, { cursor, limite }) {
     params.push(limite + 1);
 
     const { rows } = await pool.query(
-        `SELECT id, contact_id, direction, body, external_id, sent_at FROM messages
+        `SELECT ${COLUNAS_MENSAGEM} FROM messages m
         WHERE contact_id = $1 ${filtroCursor}
         ORDER BY sent_at DESC, id DESC
         LIMIT $${params.length}`,
@@ -120,14 +123,21 @@ export async function marcarComoLido(id) {
     return contato ?? null;
 }
 
-export async function mudarStatus(id, status) {
-    const {
-        rows: [contato],
-    } = await pool.query(
-        `UPDATE contacts SET status = $2, updated_at = now() WHERE id = $1 RETURNING ${COLUNAS_CONTATO}`,
-        [id, status],
-    );
-    return contato ?? null;
+// Apaga as mensagens e mantém o cadastro (notas, tarefas, etapa...)
+export function limparConversa(id) {
+    return emTransacao(async (db) => {
+        const {
+            rows: [contato],
+        } = await db.query(
+            `UPDATE contacts SET last_message_at = NULL, last_message_preview = NULL,
+               unread_count = 0, updated_at = now()
+             WHERE id = $1 RETURNING ${COLUNAS_CONTATO}`,
+            [id],
+        );
+        if (!contato) return null;
+        await db.query("DELETE FROM messages WHERE contact_id = $1", [id]);
+        return contato;
+    });
 }
 
 export async function apagarContato(id) {

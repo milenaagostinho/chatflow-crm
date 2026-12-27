@@ -1,6 +1,7 @@
 // IA do CRM: resume a conversa, descobre o que o cliente quer e sugere uma resposta.
 // Funciona com qualquer serviço no formato da OpenAI (Gemini, Groq, Ollama...).
-// Sem chave configurada, ou se a IA falhar, usa uma versão por regras (palavras-chave).
+// Sem chave configurada, as funções de IA ficam indisponíveis no CRM.
+// Se a IA falhar na hora, usa uma versão por regras (palavras-chave).
 
 export const INTENCOES = {
     orcamento: "Orçamento",
@@ -10,14 +11,107 @@ export const INTENCOES = {
     outro: "Outro",
 };
 
-const TEMPO_LIMITE_MS = 15000;
+const TEMPO_LIMITE_MS = 12000; // por modelo
+const PAUSA_MS = 5 * 60 * 1000;
 
-function configuracao() {
+export function configuracao() {
     return {
         url: (process.env.AI_BASE_URL || "").replace(/\/+$/, ""),
         chave: process.env.AI_API_KEY || "",
         modelo: process.env.AI_MODEL || "",
     };
+}
+
+// Serviços na internet (https) exigem chave; um servidor local, como o Ollama, não
+export function iaDisponivel() {
+    const { url, chave, modelo } = configuracao();
+    return Boolean(url && modelo && (chave || url.startsWith("http://")));
+}
+
+/* ---------- Conversa com o serviço de IA ---------- */
+
+export const ehGemini = (url) =>
+    url.includes("generativelanguage.googleapis.com");
+
+// Modelos usados quando o principal está sobrecarregado
+function modelosReserva(url) {
+    const lista =
+        process.env.AI_FALLBACK_MODELS ||
+        (ehGemini(url) ? "gemini-3.6-flash,gemini-2.5-flash" : "");
+    return lista
+        .split(",")
+        .map((m) => m.trim())
+        .filter(Boolean);
+}
+
+export function erroDaResposta(status) {
+    const erro = new Error(
+        status === 429
+            ? "limite de uso da IA atingido"
+            : status >= 500
+              ? `a IA está sobrecarregada (erro ${status})`
+              : `a IA respondeu com erro ${status}`,
+    );
+    // 404 (modelo não existe), 408, 429 e 5xx podem dar certo com outro modelo ou mais tarde
+    erro.definitivo = status < 500 && ![404, 408, 429].includes(status);
+    return erro;
+}
+
+export function traduzirErro(erro) {
+    if (erro.name === "TimeoutError") return new Error("a IA demorou demais");
+    if (erro.message === "fetch failed")
+        return new Error("não foi possível conectar à IA");
+    return erro;
+}
+
+const pausados = new Map(); // modelo que falhou há pouco -> quando tentar de novo
+
+async function perguntarAoModelo(modelo, mensagens, { temperatura, tempoLimite }) {
+    const { url, chave } = configuracao();
+    const resposta = await fetch(`${url}/chat/completions`, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            ...(chave ? { Authorization: `Bearer ${chave}` } : {}),
+        },
+        body: JSON.stringify({
+            model: modelo,
+            temperature: temperatura,
+            // São tarefas simples: menos raciocínio, resposta mais rápida
+            ...(ehGemini(url) ? { reasoning_effort: "low" } : {}),
+            messages: mensagens,
+        }),
+        signal: AbortSignal.timeout(tempoLimite),
+    });
+    if (!resposta.ok) {
+        const detalhe = (await resposta.text().catch(() => "")).slice(0, 300);
+        console.error(`IA: ${modelo} respondeu ${resposta.status}`, detalhe);
+        throw erroDaResposta(resposta.status);
+    }
+    const dados = await resposta.json();
+    return dados.choices?.[0]?.message?.content ?? "";
+}
+
+// Tenta o modelo principal e, se ele travar ou estiver sobrecarregado, os de reserva
+export async function perguntar(modelo, mensagens, opcoes) {
+    const todos = [
+        ...new Set([modelo, ...modelosReserva(configuracao().url)]),
+    ];
+    const livres = todos.filter((m) => !(pausados.get(m) > Date.now()));
+    let ultimoErro;
+    for (const nome of livres.length ? livres : todos) {
+        try {
+            const texto = await perguntarAoModelo(nome, mensagens, opcoes);
+            pausados.delete(nome);
+            return { texto, modelo: nome };
+        } catch (erro) {
+            ultimoErro = traduzirErro(erro);
+            if (ultimoErro.definitivo) break;
+            pausados.set(nome, Date.now() + PAUSA_MS);
+            console.error(`IA: ${nome} falhou (${ultimoErro.message})`);
+        }
+    }
+    throw ultimoErro;
 }
 
 const semAcento = (texto) =>
@@ -107,7 +201,7 @@ function lerJson(texto) {
     return JSON.parse(texto.slice(inicio, fim + 1));
 }
 
-async function analisarComIa(contato, mensagens, { url, chave, modelo }) {
+async function analisarComIa(contato, mensagens, { modelo }) {
     const conversa = mensagens
         .map(
             (m) =>
@@ -115,30 +209,18 @@ async function analisarComIa(contato, mensagens, { url, chave, modelo }) {
         )
         .join("\n");
 
-    const resposta = await fetch(`${url}/chat/completions`, {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json",
-            ...(chave ? { Authorization: `Bearer ${chave}` } : {}),
-        },
-        body: JSON.stringify({
-            model: modelo,
-            temperature: 0.3,
-            messages: [
-                { role: "system", content: INSTRUCOES },
-                {
-                    role: "user",
-                    content: `Nome do cliente: ${contato.name}\n\nConversa:\n${conversa}`,
-                },
-            ],
-        }),
-        signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
-    });
-    if (!resposta.ok)
-        throw new Error(`a IA respondeu com erro ${resposta.status}`);
-
-    const dados = await resposta.json();
-    const json = lerJson(dados.choices?.[0]?.message?.content ?? "");
+    const resposta = await perguntar(
+        modelo,
+        [
+            { role: "system", content: INSTRUCOES },
+            {
+                role: "user",
+                content: `Nome do cliente: ${contato.name}\n\nConversa:\n${conversa}`,
+            },
+        ],
+        { temperatura: 0.3, tempoLimite: TEMPO_LIMITE_MS },
+    );
+    const json = lerJson(resposta.texto);
 
     const intencao = INTENCOES[json.intencao] ? json.intencao : "outro";
     if (
@@ -152,38 +234,24 @@ async function analisarComIa(contato, mensagens, { url, chave, modelo }) {
         resumo: json.resumo.trim(),
         intencao,
         sugestao: json.sugestao.trim(),
+        modelo: resposta.modelo,
     };
 }
 
 export async function analisarConversa(contato, mensagens) {
     const config = configuracao();
 
-    if (!config.url || !config.modelo) {
-        return {
-            ...analisarPorRegras(contato, mensagens),
-            fonte: "regras",
-            aviso: "IA não configurada",
-        };
-    }
-
     try {
         return {
             ...(await analisarComIa(contato, mensagens, config)),
             fonte: "ia",
-            modelo: config.modelo,
         };
     } catch (erro) {
         console.error("IA:", erro.message);
-        const motivo =
-            erro.name === "TimeoutError"
-                ? "a IA demorou demais"
-                : erro.message === "fetch failed"
-                  ? "não foi possível conectar à IA"
-                  : erro.message;
         return {
             ...analisarPorRegras(contato, mensagens),
             fonte: "regras",
-            aviso: `IA indisponível: ${motivo}`,
+            aviso: `IA indisponível: ${erro.message}`,
         };
     }
 }

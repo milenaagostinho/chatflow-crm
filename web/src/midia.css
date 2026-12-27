@@ -1,0 +1,37 @@
+/* ============ Fotos, áudios e arquivos (simulador e CRM) ============ */
+/* Tamanhos fixos: a conversa não pula quando a foto termina de carregar */
+.midia { --midia-cor: #15804a; --midia-trilho: rgba(11, 20, 26, .18); --midia-fundo: rgba(11, 20, 26, .05); --midia-fundo-sobre: rgba(11, 20, 26, .09); color: inherit; }
+.crm-balao .midia { --midia-cor: var(--roxo); }
+
+.midia .midia-foto { display: block; padding: 0; border: 0; cursor: zoom-in; width: 280px; max-width: 100%; aspect-ratio: 4 / 3; border-radius: 6px; overflow: hidden; background: var(--midia-fundo); }
+.midia-foto img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+.midia-arquivo { display: flex; align-items: center; gap: 12px; width: 290px; max-width: 100%; padding: 10px 12px; border-radius: 6px; background: var(--midia-fundo); text-decoration: none; }
+.midia-arquivo:hover { background: var(--midia-fundo-sobre); }
+.midia-arquivo span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.midia-arquivo strong { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.midia-arquivo small { font-size: 12px; opacity: .75; }
+
+.midia-audio { display: flex; align-items: center; gap: 10px; width: 280px; max-width: 100%; padding: 4px 0; }
+.midia-audio button { width: 40px; height: 40px; flex-shrink: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--midia-cor); color: #fff; cursor: pointer; }
+.midia-audio > div { flex: 1; min-width: 0; padding-top: 10px; }
+.midia-audio small { font-size: 12px; font-variant-numeric: tabular-nums; opacity: .75; }
+.midia-audio input { display: block; width: 100%; height: 14px; margin: 0; appearance: none; background: none; cursor: pointer; }
+.midia-audio input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--midia-cor) var(--andou), var(--midia-trilho) var(--andou)); }
+.midia-audio input::-webkit-slider-thumb { appearance: none; width: 13px; height: 13px; margin-top: -4.5px; border-radius: 50%; background: var(--midia-cor); }
+.midia-audio input::-moz-range-track { height: 4px; border-radius: 2px; background: var(--midia-trilho); }
+.midia-audio input::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--midia-cor); }
+.midia-audio input::-moz-range-thumb { width: 13px; height: 13px; border: 0; border-radius: 50%; background: var(--midia-cor); }
+.midia :focus-visible, a.midia:focus-visible { outline: 2px solid var(--midia-cor); outline-offset: 2px; }
+
+/* Foto ampliada, por cima da tela */
+.midia-modal { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: rgba(11, 20, 26, .92); color: #fff; }
+.midia-modal[open] { display: flex; flex-direction: column; }
+.midia-modal::backdrop { background: none; }
+.midia-modal header { display: flex; align-items: center; gap: 6px; padding: 12px 16px; font-size: 15px; }
+.midia-modal header span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.midia-modal header :is(a, button) { width: 42px; height: 42px; flex-shrink: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: none; color: #fff; cursor: pointer; }
+.midia-modal header :is(a, button):hover { background: rgba(255, 255, 255, .16); }
+.midia-modal header :focus-visible { outline-color: #fff; }
+.midia-modal > div { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 24px 24px; }
+.midia-modal > div img { max-width: 100%; max-height: 100%; object-fit: contain; }

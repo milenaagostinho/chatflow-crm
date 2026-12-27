@@ -7,8 +7,9 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 
-# Depois o código
-COPY . .
+# Depois o código. O dono é o usuário "node", para ele conseguir ler os arquivos
+# mesmo quando a permissão no computador é só do dono (600)
+COPY --chown=node:node . .
 
 # Não roda como administrador (mais seguro)
 USER node

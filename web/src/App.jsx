@@ -12,7 +12,7 @@ export default function App() {
             <h1>ChatFlow CRM</h1>
             <p>Abra as duas telas lado a lado:</p>
             <a href="/simulador" target="_blank" rel="noreferrer">
-                📱 Simulador de WhatsApp
+                📱 ChatFlow
             </a>
             <a href="/crm" target="_blank" rel="noreferrer">
                 💼 CRM
