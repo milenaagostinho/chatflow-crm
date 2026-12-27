@@ -2,11 +2,13 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { filaMensagens } from './queue.js';
 import { normalizarTelefone } from './phone.js';
+import { pool } from './db.js';
+import { crm } from './crm.js';
 
 function comTempoLimite(promessa, ms = 2000) {
   let timer;
   const limite = new Promise((_, rejeitar) => {
-    timer = setTimeout(() => rejeitar(new Error('Redis não respondeu a tempo')), ms);
+    timer = setTimeout(() => rejeitar(new Error('Serviço não respondeu a tempo')), ms);
   });
   return Promise.race([promessa, limite]).finally(() => clearTimeout(timer));
 }
@@ -15,7 +17,10 @@ const app = express();
 app.use(express.json({ limit: '100kb' }));
 
 app.get('/health', async (req, res) => {
-  const fila = await comTempoLimite(filaMensagens.getJobCounts('wait', 'active', 'failed'));
+  const [fila] = await Promise.all([
+    comTempoLimite(filaMensagens.getJobCounts('wait', 'active', 'failed')),
+    comTempoLimite(pool.query('SELECT 1')),
+  ]);
   res.json({ ok: true, fila });
 });
 
@@ -26,7 +31,10 @@ app.post('/webhooks/whatsapp', async (req, res) => {
   const nome = typeof name === 'string' ? name.trim() : '';
   const texto = typeof text === 'string' ? text.trim() : '';
   const idExterno = externalId ?? randomUUID();
-  const enviadoEm = sentAt ? new Date(sentAt) : new Date();
+  // Relógio do celular pode estar adiantado: horário no futuro vira "agora"
+  const agora = new Date();
+  let enviadoEm = sentAt ? new Date(sentAt) : agora;
+  if (enviadoEm > agora) enviadoEm = agora;
 
   const erros = [];
   if (!telefone) erros.push('phone inválido');
@@ -39,11 +47,15 @@ app.post('/webhooks/whatsapp', async (req, res) => {
   await comTempoLimite(filaMensagens.add(
     'entrada',
     { externalId: idExterno, phone: telefone, name: nome, text: texto, sentAt: enviadoEm.toISOString() },
-    { jobId: `in-${idExterno}` }, 
+    { jobId: `in-${idExterno}` }, // mesma mensagem = mesma tarefa = não duplica
   ));
 
   res.status(202).json({ recebido: true, externalId: idExterno });
 });
+
+app.use('/api', crm);
+
+app.use((req, res) => res.status(404).json({ erros: ['Rota não encontrada'] }));
 
 app.use((err, req, res, next) => {
   if (err.type === 'entity.parse.failed') return res.status(400).json({ erros: ['JSON inválido'] });
@@ -57,5 +69,6 @@ const servidor = app.listen(porta, () => console.log(`API rodando em http://loca
 process.on('SIGTERM', async () => {
   servidor.close();
   await filaMensagens.close();
+  await pool.end();
   process.exit(0);
 });
