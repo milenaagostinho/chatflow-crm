@@ -1,0 +1,533 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { chamarApi } from "../api.js";
+import { conectarSocket } from "../socket.js";
+import { formatarHora, formatarTelefone } from "../telefone.js";
+
+const STATUS = [
+    { valor: "novo", rotulo: "Novo" },
+    { valor: "em_atendimento", rotulo: "Em atendimento" },
+    { valor: "fechado", rotulo: "Fechado" },
+];
+const ROTULO_STATUS = Object.fromEntries(
+    STATUS.map((s) => [s.valor, s.rotulo]),
+);
+
+/* ---------- Funções de apoio ---------- */
+
+// Conversa mais recente no topo (igual ao back-end)
+function ordenarContatos(lista) {
+    return [...lista].sort(
+        (a, b) =>
+            new Date(b.last_message_at) - new Date(a.last_message_at) ||
+            Number(b.id) - Number(a.id),
+    );
+}
+
+// O contato aparece na lista com o filtro atual?
+function combinaComFiltro(contato, { busca, status }) {
+    if (status && contato.status !== status) return false;
+    if (!busca) return true;
+    const termo = busca.toLowerCase();
+    return (
+        contato.name.toLowerCase().includes(termo) ||
+        contato.phone.includes(termo)
+    );
+}
+
+// Atualiza um contato na lista: sobe para o topo, ou sai se não combina mais com o filtro
+function atualizarLista(lista, contato, filtro) {
+    const semEle = lista.filter((c) => c.id !== contato.id);
+    return combinaComFiltro(contato, filtro)
+        ? ordenarContatos([contato, ...semEle])
+        : semEle;
+}
+
+function doServidor(m) {
+    return {
+        chave: `id-${m.id}`,
+        id: m.id,
+        direction: m.direction,
+        body: m.body,
+        sent_at: m.sent_at,
+        estado: "salva",
+    };
+}
+
+function juntar(atuais, novas) {
+    const porChave = new Map(atuais.map((m) => [m.chave, m]));
+    for (const nova of novas)
+        porChave.set(nova.chave, { ...porChave.get(nova.chave), ...nova });
+    return [...porChave.values()].sort(
+        (a, b) =>
+            new Date(a.sent_at) - new Date(b.sent_at) ||
+            (Number(a.id) || Infinity) - (Number(b.id) || Infinity),
+    );
+}
+
+// Hoje: mostra a hora. Outro dia: mostra a data.
+function formatarQuando(data) {
+    if (!data) return "";
+    const d = new Date(data);
+    return d.toDateString() === new Date().toDateString()
+        ? formatarHora(d)
+        : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+}
+
+function Avatar({ contato, pequeno }) {
+    const iniciais = contato.name
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((p) => p[0])
+        .join("")
+        .toUpperCase();
+    const tom =
+        ([...contato.phone].reduce((soma, c) => soma + c.charCodeAt(0), 0) *
+            37) %
+        360;
+    return (
+        <div
+            className={`crm-avatar ${pequeno ? "pequeno" : ""}`}
+            style={{ background: `hsl(${tom} 45% 58%)` }}
+        >
+            {iniciais}
+        </div>
+    );
+}
+
+/* ---------- Página ---------- */
+
+export default function Crm() {
+    const [buscaDigitada, setBuscaDigitada] = useState("");
+    const [filtro, setFiltro] = useState({ busca: "", status: "" });
+    const [contatos, setContatos] = useState([]);
+    const [cursorContatos, setCursorContatos] = useState(null);
+    const [conectado, setConectado] = useState(false);
+
+    const [contatoAberto, setContatoAberto] = useState(null);
+    const [mensagens, setMensagens] = useState([]);
+    const [cursorMensagens, setCursorMensagens] = useState(null);
+
+    // Os avisos em tempo real chegam fora do React: as "refs" guardam o valor atual
+    const filtroRef = useRef(filtro);
+    const abertoRef = useRef(null);
+    filtroRef.current = filtro;
+    abertoRef.current = contatoAberto?.id ?? null;
+
+    // Espera a pessoa parar de digitar (300 ms) antes de buscar
+    useEffect(() => {
+        const espera = setTimeout(
+            () => setFiltro((f) => ({ ...f, busca: buscaDigitada.trim() })),
+            300,
+        );
+        return () => clearTimeout(espera);
+    }, [buscaDigitada]);
+
+    const carregarContatos = useCallback(
+        async (cursor = null) => {
+            const params = new URLSearchParams({ limite: "30" });
+            if (filtro.busca) params.set("busca", filtro.busca);
+            if (filtro.status) params.set("status", filtro.status);
+            if (cursor) params.set("cursor", cursor);
+
+            const dados = await chamarApi(`/api/contacts?${params}`);
+            setContatos((atuais) =>
+                cursor
+                    ? [
+                          ...atuais,
+                          ...dados.contatos.filter(
+                              (c) => !atuais.some((a) => a.id === c.id),
+                          ),
+                      ]
+                    : dados.contatos,
+            );
+            setCursorContatos(dados.proximoCursor);
+        },
+        [filtro],
+    );
+
+    useEffect(() => {
+        carregarContatos().catch(console.error);
+    }, [carregarContatos]);
+
+    const carregarMensagens = useCallback(async (id, cursor = null) => {
+        const params = new URLSearchParams({ limite: "50" });
+        if (cursor) params.set("cursor", cursor);
+        const dados = await chamarApi(`/api/contacts/${id}/messages?${params}`);
+        if (abertoRef.current !== id) return; // a pessoa já abriu outra conversa
+        setMensagens((atuais) =>
+            juntar(atuais, dados.mensagens.map(doServidor)),
+        );
+        setCursorMensagens(dados.proximoCursor);
+    }, []);
+
+    // Atualiza o contato na lista e, se for o que está aberto, no topo da conversa
+    const aplicarContato = useCallback((contato) => {
+        setContatos((lista) =>
+            atualizarLista(lista, contato, filtroRef.current),
+        );
+        if (abertoRef.current === contato.id) setContatoAberto(contato);
+    }, []);
+
+    async function abrirContato(contato) {
+        abertoRef.current = contato.id;
+        setContatoAberto(contato);
+        setMensagens([]);
+        setCursorMensagens(null);
+        carregarMensagens(contato.id).catch(console.error);
+        if (contato.unread_count > 0) {
+            chamarApi(`/api/contacts/${contato.id}/read`, { method: "POST" })
+                .then(aplicarContato)
+                .catch(() => {});
+        }
+    }
+
+    // Ao reconectar, recarrega tudo para não perder o que chegou enquanto estava fora
+    const recarregarRef = useRef(null);
+    recarregarRef.current = () => {
+        carregarContatos().catch(() => {});
+        if (abertoRef.current)
+            carregarMensagens(abertoRef.current).catch(() => {});
+    };
+
+    // Tempo real
+    useEffect(() => {
+        const socket = conectarSocket();
+
+        socket.on("connect", () => {
+            setConectado(true);
+            socket.emit("crm:entrar", () => recarregarRef.current());
+        });
+        socket.on("disconnect", () => setConectado(false));
+
+        socket.on("mensagem:nova", ({ mensagem, contato }) => {
+            let contatoAtual = contato;
+            if (abertoRef.current === contato.id) {
+                setMensagens((atuais) =>
+                    juntar(atuais, [doServidor(mensagem)]),
+                );
+                // A conversa está aberta: a mensagem do cliente já foi "lida"
+                if (mensagem.direction === "in") {
+                    contatoAtual = { ...contato, unread_count: 0 };
+                    chamarApi(`/api/contacts/${contato.id}/read`, {
+                        method: "POST",
+                    }).catch(() => {});
+                }
+            }
+            aplicarContato(contatoAtual);
+        });
+
+        socket.on("contato:atualizado", aplicarContato);
+
+        return () => socket.close();
+    }, [aplicarContato]);
+
+    async function responder(texto) {
+        const id = contatoAberto.id;
+        const temporaria = `tmp-${crypto.randomUUID()}`;
+        setMensagens((atuais) =>
+            juntar(atuais, [
+                {
+                    chave: temporaria,
+                    direction: "out",
+                    body: texto,
+                    sent_at: new Date().toISOString(),
+                    estado: "enviando",
+                },
+            ]),
+        );
+        try {
+            const { mensagem, contato } = await chamarApi(
+                `/api/contacts/${id}/messages`,
+                { method: "POST", body: { text: texto } },
+            );
+            setMensagens((atuais) =>
+                juntar(
+                    atuais.filter((m) => m.chave !== temporaria),
+                    [doServidor(mensagem)],
+                ),
+            );
+            aplicarContato(contato);
+        } catch {
+            setMensagens((atuais) =>
+                atuais.map((m) =>
+                    m.chave === temporaria ? { ...m, estado: "erro" } : m,
+                ),
+            );
+        }
+    }
+
+    function reenviar(mensagem) {
+        setMensagens((atuais) =>
+            atuais.filter((m) => m.chave !== mensagem.chave),
+        );
+        responder(mensagem.body);
+    }
+
+    async function mudarStatus(status) {
+        const contato = await chamarApi(`/api/contacts/${contatoAberto.id}`, {
+            method: "PATCH",
+            body: { status },
+        });
+        aplicarContato(contato);
+    }
+
+    return (
+        <div className="crm">
+            <aside className="crm-lateral">
+                <header className="crm-marca">
+                    <div className="sim-avatar">C</div>
+                    <div className="sim-titulo">
+                        <strong>ChatFlow CRM</strong>
+                        <span>{conectado ? "online" : "reconectando..."}</span>
+                    </div>
+                </header>
+
+                <div className="crm-busca">
+                    <input
+                        value={buscaDigitada}
+                        onChange={(e) => setBuscaDigitada(e.target.value)}
+                        placeholder="Buscar nome ou telefone..."
+                    />
+                </div>
+
+                <nav className="crm-filtros">
+                    {[{ valor: "", rotulo: "Todos" }, ...STATUS].map((s) => (
+                        <button
+                            key={s.valor}
+                            type="button"
+                            className={filtro.status === s.valor ? "ativo" : ""}
+                            onClick={() =>
+                                setFiltro((f) => ({ ...f, status: s.valor }))
+                            }
+                        >
+                            {s.rotulo}
+                        </button>
+                    ))}
+                </nav>
+
+                <ul className="crm-contatos">
+                    {contatos.length === 0 && (
+                        <li className="crm-vazio">
+                            Nenhuma conversa por aqui.
+                        </li>
+                    )}
+                    {contatos.map((c) => (
+                        <ItemContato
+                            key={c.id}
+                            contato={c}
+                            ativo={c.id === contatoAberto?.id}
+                            onAbrir={() => abrirContato(c)}
+                        />
+                    ))}
+                    {cursorContatos && (
+                        <li>
+                            <button
+                                type="button"
+                                className="crm-mais"
+                                onClick={() => carregarContatos(cursorContatos)}
+                            >
+                                Carregar mais
+                            </button>
+                        </li>
+                    )}
+                </ul>
+            </aside>
+
+            <section className="crm-conversa">
+                {contatoAberto ? (
+                    <Conversa
+                        contato={contatoAberto}
+                        mensagens={mensagens}
+                        temMaisAntigas={Boolean(cursorMensagens)}
+                        onCarregarAntigas={() =>
+                            carregarMensagens(contatoAberto.id, cursorMensagens)
+                        }
+                        onResponder={responder}
+                        onReenviar={reenviar}
+                        onMudarStatus={mudarStatus}
+                    />
+                ) : (
+                    <div className="crm-nada">
+                        <div className="sim-logo">💬</div>
+                        <p>Escolha uma conversa para começar o atendimento.</p>
+                    </div>
+                )}
+            </section>
+        </div>
+    );
+}
+
+/* ---------- Item da lista ---------- */
+
+function ItemContato({ contato, ativo, onAbrir }) {
+    return (
+        <li>
+            <button
+                type="button"
+                className={`crm-item ${ativo ? "ativo" : ""}`}
+                onClick={onAbrir}
+            >
+                <Avatar contato={contato} />
+                <div className="crm-item-meio">
+                    <div className="crm-item-linha">
+                        <strong>{contato.name}</strong>
+                        <time
+                            className={
+                                contato.unread_count > 0 ? "nao-lida" : ""
+                            }
+                        >
+                            {formatarQuando(contato.last_message_at)}
+                        </time>
+                    </div>
+                    <div className="crm-item-linha">
+                        <span className="crm-previa">
+                            {contato.last_message_preview}
+                        </span>
+                        {contato.unread_count > 0 && (
+                            <span className="crm-badge">
+                                {contato.unread_count}
+                            </span>
+                        )}
+                    </div>
+                    <span className={`crm-status ${contato.status}`}>
+                        {ROTULO_STATUS[contato.status]}
+                    </span>
+                </div>
+            </button>
+        </li>
+    );
+}
+
+/* ---------- Conversa aberta ---------- */
+
+function Conversa({
+    contato,
+    mensagens,
+    temMaisAntigas,
+    onCarregarAntigas,
+    onResponder,
+    onReenviar,
+    onMudarStatus,
+}) {
+    const [texto, setTexto] = useState("");
+    const fimDaLista = useRef(null);
+    const ultima = mensagens.at(-1)?.chave;
+
+    // Rola para baixo só quando chega mensagem nova (não ao carregar as antigas)
+    useEffect(() => {
+        fimDaLista.current?.scrollIntoView({ behavior: "smooth" });
+    }, [ultima]);
+
+    function enviar(evento) {
+        evento?.preventDefault();
+        const corpo = texto.trim();
+        if (!corpo) return;
+        setTexto("");
+        onResponder(corpo);
+    }
+
+    function aoDigitar(evento) {
+        if (
+            evento.key === "Enter" &&
+            !evento.shiftKey &&
+            !evento.nativeEvent.isComposing
+        ) {
+            evento.preventDefault();
+            enviar();
+        }
+    }
+
+    return (
+        <>
+            <header className="crm-topo">
+                <Avatar contato={contato} />
+                <div className="crm-topo-nome">
+                    <strong>{contato.name}</strong>
+                    <span>{formatarTelefone(contato.phone)}</span>
+                </div>
+                <div
+                    className="crm-seletor-status"
+                    role="group"
+                    aria-label="Status do contato"
+                >
+                    {STATUS.map((s) => (
+                        <button
+                            key={s.valor}
+                            type="button"
+                            className={`${s.valor} ${contato.status === s.valor ? "ativo" : ""}`}
+                            onClick={() =>
+                                contato.status !== s.valor &&
+                                onMudarStatus(s.valor)
+                            }
+                        >
+                            {s.rotulo}
+                        </button>
+                    ))}
+                </div>
+            </header>
+
+            <main className="crm-mensagens">
+                {temMaisAntigas && (
+                    <button
+                        type="button"
+                        className="crm-mais"
+                        onClick={onCarregarAntigas}
+                    >
+                        Carregar mensagens anteriores
+                    </button>
+                )}
+                {mensagens.map((m) => (
+                    <div
+                        key={m.chave}
+                        className={`crm-balao ${m.direction === "out" ? "minha" : "deles"}`}
+                    >
+                        {m.direction === "in" && (
+                            <Avatar contato={contato} pequeno />
+                        )}
+                        <p>{m.body}</p>
+                        <span className="crm-meta">
+                            {formatarHora(m.sent_at)}
+                            {m.direction === "out" && (
+                                <span className="crm-estado">
+                                    {m.estado === "enviando"
+                                        ? "🕓"
+                                        : m.estado === "erro"
+                                          ? "⚠️"
+                                          : "✓✓"}
+                                </span>
+                            )}
+                        </span>
+                        {m.estado === "erro" && (
+                            <button
+                                type="button"
+                                className="sim-reenviar"
+                                onClick={() => onReenviar(m)}
+                            >
+                                Não enviada. Tentar de novo
+                            </button>
+                        )}
+                    </div>
+                ))}
+                <div ref={fimDaLista} />
+            </main>
+
+            <form className="sim-rodape" onSubmit={enviar}>
+                <textarea
+                    rows={1}
+                    value={texto}
+                    onChange={(e) => setTexto(e.target.value)}
+                    onKeyDown={aoDigitar}
+                    placeholder={`Responder ${contato.name.split(" ")[0]}...`}
+                    maxLength={4096}
+                />
+                <button
+                    type="submit"
+                    disabled={!texto.trim()}
+                    aria-label="Enviar"
+                >
+                    ➤
+                </button>
+            </form>
+        </>
+    );
+}

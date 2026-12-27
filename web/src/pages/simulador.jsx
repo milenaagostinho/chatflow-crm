@@ -54,7 +54,7 @@ function Entrada({ onEntrar }) {
     return (
         <form className="sim-celular sim-entrada" onSubmit={enviar}>
             <div className="sim-logo">💬</div>
-            <h1>Simulador de WhatsApp</h1>
+            <h1>Chatflow</h1>
             <p>Entre como um cliente para conversar com a empresa.</p>
 
             <label>
@@ -205,7 +205,7 @@ function Conversa({ perfil, onSair }) {
             <header className="sim-topo">
                 <div className="sim-avatar">E</div>
                 <div className="sim-titulo">
-                    <strong>Empresa</strong>
+                    <strong>DevMoon</strong>
                     <span>{conectado ? "online" : "reconectando..."}</span>
                 </div>
                 <button
@@ -242,7 +242,7 @@ function Conversa({ perfil, onSair }) {
                     value={texto}
                     onChange={(e) => setTexto(e.target.value)}
                     onKeyDown={aoDigitar}
-                    placeholder="Mensagem"
+                    placeholder="Digite sua mensagem..."
                     maxLength={4096}
                 />
                 <button

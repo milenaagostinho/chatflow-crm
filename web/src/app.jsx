@@ -1,11 +1,11 @@
-import Simulador from "./pages/simulador.jsx";
+import Simulador from "./pages/Simulador.jsx";
+import Crm from "./pages/Crm.jsx";
 
 export default function App() {
     const caminho = window.location.pathname;
 
     if (caminho.startsWith("/simulador")) return <Simulador />;
-    if (caminho.startsWith("/crm"))
-        return <p className="inicio">A tela do CRM chega no Passo 9.</p>;
+    if (caminho.startsWith("/crm")) return <Crm />;
 
     return (
         <div className="inicio">
