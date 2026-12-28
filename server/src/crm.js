@@ -22,6 +22,7 @@ import {
     montarFunil,
     montarPainel,
     criarNota,
+    liberarTemperatura,
     listarHistorico,
     apagarNota,
     listarTarefas,
@@ -30,9 +31,24 @@ import {
     apagarTarefa,
 } from "./leads.js";
 import { normalizarTelefone } from "./phone.js";
-import { textoParaIa, idDeMidiaValido, salvarTranscricao } from "./midia.js";
-import { filaTranscricao } from "./queue.js";
-import { analisarConversa, iaDisponivel, INTENCOES } from "./ia.js";
+import {
+    existeMidia,
+    idDeMidiaValido,
+    previaDaMensagem,
+    salvarTranscricao,
+} from "./midia.js";
+import { decisaoDisponivel, iaDisponivel } from "./servicosIa.js";
+import { classificarAgora } from "./temperatura.js";
+import {
+    apagarAnalise,
+    descartarSugestao,
+    gerarOutra,
+    lerAnalise,
+    pedirTranscricao,
+    processarNovaMensagem,
+    refazerAnalise,
+} from "./analises.js";
+import { exigirAdmin } from "./acesso.js";
 import {
     avisarNovaMensagem,
     avisarContatoAtualizado,
@@ -40,10 +56,23 @@ import {
     avisarMensagemRemovida,
     avisarMensagemAtualizada,
     avisarConversaApagada,
+    avisarLidas,
     avisarFichaAtualizada,
 } from "./avisos.js";
 
 export const crm = Router();
+
+// O que o cliente vê: sem login, como no WhatsApp
+export const simulador = Router();
+
+simulador.get("/simulator/messages", async (req, res) => {
+    const telefone = normalizarTelefone(req.query.phone ?? "");
+    if (!telefone) return res.status(400).json({ erros: ["phone inválido"] });
+
+    const contato = await buscarContatoPorTelefone(telefone);
+    if (!contato) return res.json({ mensagens: [], proximoCursor: null });
+    res.json(await listarMensagens(contato.id, { cursor: null, limite: 50 }));
+});
 
 function lerLimite(valor, padrao) {
     const n = Number(valor ?? padrao);
@@ -100,6 +129,28 @@ crm.get("/contacts/:id", async (req, res) => {
     res.json(contato);
 });
 
+// O principal da conversa, para o balão do funil. Abrir o balão é ler a conversa: pode pedir a análise
+crm.get("/contacts/:id/resumo", async (req, res) => {
+    const { id } = req.params;
+    if (!(await buscarContato(id)))
+        return res.status(404).json({ erros: ["contato não encontrado"] });
+    const [{ mensagens }, tarefas, analise] = await Promise.all([
+        listarMensagens(id, { cursor: null, limite: 3 }),
+        listarTarefas({ contatoId: id, concluidas: false }),
+        iaDisponivel() ? lerAnalise(id) : null,
+    ]);
+    res.json({
+        analise,
+        tarefa: tarefas[0] ?? null,
+        mensagens: mensagens.map((m) => ({
+            id: m.id,
+            direction: m.direction,
+            sent_at: m.sent_at,
+            previa: previaDaMensagem(m).slice(0, 200),
+        })),
+    });
+});
+
 crm.get("/contacts/:id/messages", async (req, res) => {
     const limite = lerLimite(req.query.limite, 50);
     const { ok, cursor } = lerCursorOpcional(req.query.cursor);
@@ -114,24 +165,39 @@ crm.get("/contacts/:id/messages", async (req, res) => {
 crm.post("/contacts/:id/messages", async (req, res) => {
     const texto =
         typeof req.body?.text === "string" ? req.body.text.trim() : "";
-    if (!texto || texto.length > 4096)
-        return res
-            .status(400)
-            .json({ erros: ["text obrigatório (até 4096 caracteres)"] });
+    const { mediaId } = req.body ?? {};
+    const erros = [];
+    if ((!texto && !mediaId) || texto.length > 4096)
+        erros.push("text obrigatório (até 4096 caracteres)");
+    if (
+        mediaId !== undefined &&
+        !(idDeMidiaValido(mediaId) && (await existeMidia(mediaId)))
+    )
+        erros.push("mediaId inválido");
+    if (erros.length) return res.status(400).json({ erros });
 
-    const resultado = await salvarMensagemSaida(req.params.id, texto);
+    const resultado = await salvarMensagemSaida(req.params.id, {
+        texto,
+        mediaId,
+    });
     if (!resultado)
         return res.status(404).json({ erros: ["contato não encontrado"] });
+    avisarLidas(resultado.contato, resultado.lidas);
     avisarNovaMensagem(resultado);
     res.status(201).json(resultado);
+    // O atendente não espera por isto
+    processarNovaMensagem(resultado.mensagem).catch((err) =>
+        console.error("Análise:", err.message),
+    );
 });
 
 crm.post("/contacts/:id/read", async (req, res) => {
-    const contato = await marcarComoLido(req.params.id);
-    if (!contato)
+    const resultado = await marcarComoLido(req.params.id);
+    if (!resultado)
         return res.status(404).json({ erros: ["contato não encontrado"] });
-    avisarContatoAtualizado(contato);
-    res.json(contato);
+    avisarContatoAtualizado(resultado.contato);
+    avisarLidas(resultado.contato, resultado.lidas);
+    res.json(resultado.contato);
 });
 
 crm.patch("/contacts/:id", async (req, res) => {
@@ -148,30 +214,53 @@ crm.patch("/contacts/:id", async (req, res) => {
 });
 
 // O CRM usa isto para mostrar as funções de IA como indisponíveis
-crm.get("/ia", (req, res) => res.json({ disponivel: iaDisponivel() }));
+crm.get("/ia", (req, res) =>
+    res.json({
+        disponivel: iaDisponivel(),
+        classificaLeads: decisaoDisponivel(),
+    }),
+);
 
 function exigirIa(req, res, next) {
     if (iaDisponivel()) return next();
     res.status(503).json({ erros: ["IA não configurada"] });
 }
 
-crm.post("/contacts/:id/ia", exigirIa, async (req, res) => {
-    const contato = await buscarContato(req.params.id);
-    if (!contato)
+// Devolve a análise guardada e, se o cliente escreveu depois dela, pede uma nova
+crm.get("/contacts/:id/ia", exigirIa, async (req, res) => {
+    if (!(await buscarContato(req.params.id)))
         return res.status(404).json({ erros: ["contato não encontrado"] });
+    res.json(await lerAnalise(req.params.id));
+});
 
-    const { mensagens } = await listarMensagens(contato.id, {
-        cursor: null,
-        limite: 20,
-    });
-    if (!mensagens.length)
-        return res.status(400).json({ erros: ["conversa sem mensagens"] });
+crm.post("/contacts/:id/ia", exigirIa, async (req, res) => {
+    const analise = await gerarOutra(req.params.id);
+    if (!analise)
+        return res.status(404).json({ erros: ["conversa sem mensagens"] });
+    res.json(analise);
+});
 
-    const analise = await analisarConversa(
-        contato,
-        mensagens.map((m) => ({ ...m, body: textoParaIa(m) })),
-    );
-    res.json({ ...analise, intencaoRotulo: INTENCOES[analise.intencao] });
+crm.post("/contacts/:id/ia/descartar", async (req, res) =>
+    res.json(await descartarSugestao(req.params.id)),
+);
+
+// Devolve a temperatura para a IA e já decide. "decidiu: false" = a conversa ainda não deixa claro
+crm.post("/contacts/:id/temperatura/ia", async (req, res) => {
+    if (!decisaoDisponivel())
+        return res.status(503).json({ erros: ["a IA que classifica não está configurada"] });
+    const liberado = await liberarTemperatura(req.params.id);
+    if (!liberado)
+        return res.status(404).json({ erros: ["contato não encontrado"] });
+    avisarContatoAtualizado(liberado);
+
+    let decidido;
+    try {
+        decidido = await classificarAgora(req.params.id);
+    } catch (erro) {
+        console.error("Temperatura:", erro.message);
+        return res.status(503).json({ erros: [erro.message] });
+    }
+    res.json({ contato: decidido ?? liberado, decidiu: Boolean(decidido) });
 });
 
 // Tentar de novo quando a transcrição falhou
@@ -182,20 +271,12 @@ crm.post("/midias/:midiaId/transcrever", exigirIa, async (req, res) => {
         : null;
     if (!mensagem)
         return res.status(404).json({ erros: ["áudio não encontrado"] });
-    try {
-        await filaTranscricao.add("transcrever", { midiaId });
-    } catch (erro) {
-        await salvarTranscricao(midiaId, {
-            status: "erro",
-            erro: "fila indisponível",
-        });
-        throw erro;
-    }
     avisarMensagemAtualizada(mensagem);
+    await pedirTranscricao(midiaId);
     res.status(202).json(mensagem);
 });
 
-crm.delete("/contacts/:id", async (req, res) => {
+crm.delete("/contacts/:id", exigirAdmin, async (req, res) => {
     const contato = await apagarContato(req.params.id);
     if (!contato)
         return res.status(404).json({ erros: ["contato não encontrado"] });
@@ -203,11 +284,12 @@ crm.delete("/contacts/:id", async (req, res) => {
     res.status(204).end();
 });
 
-crm.delete("/contacts/:id/messages", async (req, res) => {
+crm.delete("/contacts/:id/messages", exigirAdmin, async (req, res) => {
     const contato = await limparConversa(req.params.id);
     if (!contato)
         return res.status(404).json({ erros: ["contato não encontrado"] });
     avisarConversaApagada(contato);
+    await apagarAnalise(contato.id);
     res.json(contato);
 });
 
@@ -218,17 +300,9 @@ crm.delete("/contacts/:id/messages/:mensagemId", async (req, res) => {
     );
     if (!resultado)
         return res.status(404).json({ erros: ["mensagem não encontrada"] });
+    await refazerAnalise(req.params.id);
     avisarMensagemRemovida(req.params.mensagemId, resultado);
     res.json(resultado);
-});
-
-crm.get("/simulator/messages", async (req, res) => {
-    const telefone = normalizarTelefone(req.query.phone ?? "");
-    if (!telefone) return res.status(400).json({ erros: ["phone inválido"] });
-
-    const contato = await buscarContatoPorTelefone(telefone);
-    if (!contato) return res.json({ mensagens: [], proximoCursor: null });
-    res.json(await listarMensagens(contato.id, { cursor: null, limite: 50 }));
 });
 
 /* ---------- Contatos (cadastro) ---------- */

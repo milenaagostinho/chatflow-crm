@@ -9,10 +9,23 @@ export const TAMANHO_MAXIMO = 16 * 1024 * 1024;
 const FOTOS = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
+// Os desenhos ficam em web/src/figurinhas
+export const FIGURINHAS = [
+    "coelho",
+    "pinguim",
+    "sapo",
+    "panda",
+    "gato",
+    "cachorro",
+    "coruja",
+    "raposa",
+];
+
 export const idDeMidiaValido = (id) => typeof id === "string" && UUID.test(id);
 
 // Colunas de uma mensagem "m", com os dados do arquivo (sem o conteúdo)
 export const COLUNAS_MENSAGEM = `m.id, m.contact_id, m.direction, m.body, m.external_id, m.sent_at,
+  m.sticker, m.created_at AS delivered_at, m.read_at, m.edited_at, m.original_body, m.reaction,
   (SELECT json_build_object(
      'id', d.id, 'tipo', d.kind, 'nome', d.name, 'tamanho', d.size, 'duracao', d.duration,
      'transcricao', d.transcription, 'statusTranscricao', d.transcription_status,
@@ -25,7 +38,8 @@ function formatarDuracao(segundos) {
 }
 
 // Texto que aparece na lista de conversas
-export function previaDaMensagem({ body, midia }) {
+export function previaDaMensagem({ body, midia, sticker }) {
+    if (sticker) return "💟 Figurinha";
     if (!midia) return body;
     if (midia.tipo === "foto") return `📷 ${body || "Foto"}`;
     if (midia.tipo === "arquivo") return `📎 ${body || midia.nome}`;
@@ -33,7 +47,8 @@ export function previaDaMensagem({ body, midia }) {
 }
 
 // Como a mensagem é contada para a IA do resumo
-export function textoParaIa({ body, midia }) {
+export function textoParaIa({ body, midia, sticker }) {
+    if (sticker) return `[enviou uma figurinha de ${sticker}]`;
     if (!midia) return body;
     const legenda = body ? ` ${body}` : "";
     if (midia.tipo === "foto") return `[enviou uma foto]${legenda}`;
@@ -42,6 +57,17 @@ export function textoParaIa({ body, midia }) {
     return midia.transcricao
         ? `${midia.transcricao}${legenda}`
         : `[enviou um áudio sem transcrição]${legenda}`;
+}
+
+// Prende o arquivo à mensagem, dentro da mesma transação que a salva
+export async function ligarMidia(db, midiaId, mensagemId) {
+    const { rowCount } = await db.query(
+        `UPDATE media SET message_id = $2,
+           transcription_status = CASE WHEN kind = 'audio' THEN 'pendente' END
+         WHERE id = $1 AND message_id IS NULL`,
+        [midiaId, mensagemId],
+    );
+    if (!rowCount) throw new Error("arquivo da mensagem não encontrado");
 }
 
 export async function existeMidia(id) {
@@ -93,8 +119,9 @@ function lerNome(cabecalho) {
 }
 
 // Recebe o arquivo puro no corpo; a mensagem que usa ele vem depois, no webhook
+// (webhook, no caso do cliente, ou resposta do CRM, no caso do atendente)
 export const receberMidia = Router().post(
-    "/webhooks/whatsapp/midia",
+    ["/webhooks/whatsapp/midia", "/api/midias"],
     raw({ type: () => true, limit: TAMANHO_MAXIMO }),
     async (req, res) => {
         if (!Buffer.isBuffer(req.body) || !req.body.length)

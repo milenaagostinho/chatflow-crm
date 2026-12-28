@@ -1,6 +1,9 @@
 import { useState } from "react";
+import { Button, Card, Checkbox, Tabs } from "@heroui/react";
 import { chamarApi } from "../api.js";
-import { Erro, formatarDataHora, useDados } from "./comum.jsx";
+import { Icone } from "../icones.jsx";
+import { confirmar } from "./Confirmacao.jsx";
+import { Erro, Tela, Vazio, formatarDataHora, useDados } from "./comum.jsx";
 
 export function ItemTarefa({ tarefa, onMudou, onAbrir }) {
     const [erro, setErro] = useState("");
@@ -15,47 +18,65 @@ export function ItemTarefa({ tarefa, onMudou, onAbrir }) {
         }
     }
 
+    async function apagar() {
+        const texto = `"${tarefa.title}" será apagada.`;
+        if (await confirmar({ titulo: "Apagar esta tarefa?", texto }))
+            executar({ method: "DELETE" });
+    }
+
     return (
-        <li className={`tarefa ${tarefa.done_at ? "feita" : ""}`}>
-            <input
-                type="checkbox"
+        <li className="flex items-start gap-2 border-b border-separator py-2.5 last:border-0">
+            <Checkbox
+                variant="secondary"
+                className="mt-0.5"
                 aria-label={`Concluir: ${tarefa.title}`}
-                checked={Boolean(tarefa.done_at)}
-                onChange={(e) =>
-                    executar({
-                        method: "PATCH",
-                        body: { done: e.target.checked },
-                    })
-                }
-            />
-            <div>
-                <p>{tarefa.title}</p>
-                <span className={atrasada ? "atrasada" : ""}>
-                    {atrasada && "Atrasada: "}
-                    {formatarDataHora(tarefa.due_at)}
-                </span>
-                {onAbrir && (
-                    <button
-                        type="button"
-                        className="lead-link"
-                        onClick={() => onAbrir(tarefa.contact_id)}
+                isSelected={Boolean(tarefa.done_at)}
+                onChange={(done) => executar({ method: "PATCH", body: { done } })}
+            >
+                <Checkbox.Content>
+                    <Checkbox.Control className="border border-border-tertiary">
+                        <Checkbox.Indicator />
+                    </Checkbox.Control>
+                </Checkbox.Content>
+            </Checkbox>
+            <div className="min-w-0 flex-1 text-sm">
+                <p
+                    className={`wrap-anywhere ${tarefa.done_at ? "text-muted line-through" : ""}`}
+                >
+                    {tarefa.title}
+                </p>
+                <p className="flex flex-wrap gap-x-3 text-xs text-muted">
+                    <span
+                        className={
+                            atrasada
+                                ? "font-medium text-danger-soft-foreground"
+                                : ""
+                        }
                     >
-                        {tarefa.contact_name}
-                    </button>
-                )}
+                        {atrasada && "Atrasada: "}
+                        {formatarDataHora(tarefa.due_at)}
+                    </span>
+                    {onAbrir && (
+                        <button
+                            type="button"
+                            className="cursor-pointer font-medium text-accent-soft-foreground hover:underline"
+                            onClick={() => onAbrir(tarefa.contact_id)}
+                        >
+                            {tarefa.contact_name}
+                        </button>
+                    )}
+                </p>
                 <Erro mensagem={erro} />
             </div>
-            <button
-                type="button"
-                className="tarefa-apagar"
+            <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
                 aria-label={`Apagar tarefa: ${tarefa.title}`}
-                onClick={() =>
-                    window.confirm("Apagar esta tarefa?") &&
-                    executar({ method: "DELETE" })
-                }
+                onPress={apagar}
             >
-                ✕
-            </button>
+                <Icone nome="lixeira" />
+            </Button>
         </li>
     );
 }
@@ -87,52 +108,64 @@ export default function Tarefas({ versao, onAbrirFicha }) {
         : agrupar(tarefas ?? []);
 
     return (
-        <section className="tela">
-            <header className="tela-topo">
-                <h2>Tarefas</h2>
-                <nav className="crm-filtros">
-                    {[false, true].map((v) => (
-                        <button
-                            key={String(v)}
-                            type="button"
-                            className={concluidas === v ? "ativo" : ""}
-                            onClick={() => setConcluidas(v)}
-                        >
-                            {v ? "Concluídas" : "Abertas"}
-                        </button>
-                    ))}
-                </nav>
-            </header>
-            <div className="tela-corpo tarefa-grupos">
+        <Tela
+            titulo="Tarefas"
+            acoes={
+                <Tabs
+                    selectedKey={concluidas ? "concluidas" : "abertas"}
+                    onSelectionChange={(aba) =>
+                        setConcluidas(aba === "concluidas")
+                    }
+                >
+                    <Tabs.ListContainer>
+                        <Tabs.List aria-label="Situação das tarefas">
+                            <Tabs.Tab id="abertas">
+                                Abertas
+                                <Tabs.Indicator />
+                            </Tabs.Tab>
+                            <Tabs.Tab id="concluidas">
+                                Concluídas
+                                <Tabs.Indicator />
+                            </Tabs.Tab>
+                        </Tabs.List>
+                    </Tabs.ListContainer>
+                </Tabs>
+            }
+        >
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-px">
                 <Erro mensagem={erro} />
                 {dados && tarefas.length === 0 && (
-                    <p className="crm-vazio">
+                    <Vazio>
                         {concluidas
                             ? "Nenhuma tarefa concluída ainda."
                             : "Nenhuma tarefa aberta. Crie uma na ficha de um contato."}
-                    </p>
+                    </Vazio>
                 )}
                 {grupos.map(
                     ([titulo, lista]) =>
                         lista.length > 0 && (
-                            <div key={titulo}>
-                                <h3>
-                                    {titulo} ({lista.length})
-                                </h3>
-                                <ul className="tarefa-lista">
-                                    {lista.map((t) => (
-                                        <ItemTarefa
-                                            key={t.id}
-                                            tarefa={t}
-                                            onMudou={recarregar}
-                                            onAbrir={onAbrirFicha}
-                                        />
-                                    ))}
-                                </ul>
-                            </div>
+                            <Card key={titulo} className="max-w-3xl shrink-0">
+                                <Card.Header>
+                                    <Card.Title>
+                                        {titulo} ({lista.length})
+                                    </Card.Title>
+                                </Card.Header>
+                                <Card.Content>
+                                    <ul>
+                                        {lista.map((t) => (
+                                            <ItemTarefa
+                                                key={t.id}
+                                                tarefa={t}
+                                                onMudou={recarregar}
+                                                onAbrir={onAbrirFicha}
+                                            />
+                                        ))}
+                                    </ul>
+                                </Card.Content>
+                            </Card>
                         ),
                 )}
             </div>
-        </section>
+        </Tela>
     );
 }

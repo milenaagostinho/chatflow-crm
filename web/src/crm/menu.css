@@ -1,0 +1,33 @@
+/* Animação dos ícones do menu: toca uma vez ao passar o mouse ou chegar com o teclado */
+.icone-menu { overflow: visible; }
+.icone-menu * { transform-box: fill-box; transform-origin: center; }
+.icone-menu .ponto { stroke-width: 2.4; }
+.icone-menu .coluna { transform-origin: top; }
+.icone-menu .barra { transform-origin: bottom; }
+.icone-menu .visto { stroke-dasharray: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .sino-tocando .icone { transform-origin: 50% 15%; animation: menu-sino .8s ease-in-out; }
+  .anima-icone:is(:hover, :focus-visible, [data-focus-visible="true"]) {
+    .ponto { animation: menu-pular .5s ease-in-out both; }
+    .frente { animation: menu-acenar .55s ease-in-out both; }
+    .fundo { animation: menu-chegar .45s ease-out .1s both; }
+    .fone { animation: menu-fone .5s ease-in-out both; }
+    .coluna, .barra { animation: menu-crescer .45s cubic-bezier(.3, 1.4, .5, 1) both; }
+    .visto { animation: menu-desenhar .45s ease-out .08s both; }
+    .raios { animation: menu-girar .7s ease-in-out both; }
+    .lua { animation: menu-balancar .7s ease-in-out both; }
+    :nth-child(2 of .ponto, .coluna, .barra) { animation-delay: .1s; }
+    :nth-child(3 of .ponto, .coluna, .barra) { animation-delay: .2s; }
+  }
+}
+
+@keyframes menu-fone { 40% { transform: translateY(-3px); } }
+@keyframes menu-pular { 40% { transform: translateY(-3px); } }
+@keyframes menu-acenar { 35% { transform: translateY(-2px); } 70% { transform: translateY(.5px); } }
+@keyframes menu-chegar { from { transform: translateX(-5px); opacity: 0; } }
+@keyframes menu-crescer { from { transform: scaleY(.15); } }
+@keyframes menu-desenhar { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes menu-girar { to { transform: rotate(90deg); } }
+@keyframes menu-balancar { 30% { transform: rotate(-20deg); } 65% { transform: rotate(10deg); } }
+@keyframes menu-sino { 15%, 55% { transform: rotate(16deg); } 35%, 75% { transform: rotate(-14deg); } }

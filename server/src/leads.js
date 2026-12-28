@@ -54,7 +54,6 @@ const CAMPOS = {
         return lido;
     },
     company: textoOpcional("empresa", 100),
-    owner: textoOpcional("responsável", 100),
     source: umaDe("origem", ORIGENS),
     status: umaDe("status", STATUS_VALIDOS),
     stage: umaDe("etapa", Object.keys(ETAPAS)),
@@ -95,6 +94,8 @@ export function lerCampos(corpo) {
 
 // Devolve null se o telefone já existe
 export async function criarContato(telefone, campos) {
+    // Temperatura escolhida no cadastro é da equipe: a IA não mexe
+    if (campos.temperature) campos = { ...campos, temperature_source: "manual" };
     const colunas = ["phone", "name_locked", ...Object.keys(campos)];
     const valores = [telefone, true, ...Object.values(campos)];
     const {
@@ -125,6 +126,11 @@ export function atualizarContato(id, campos) {
             campos[nome] !== undefined && campos[nome] !== antes[nome];
         if (mudou("name")) ajustes.push("name_locked = true");
         if (mudou("stage")) ajustes.push("stage_changed_at = now()");
+        if (mudou("temperature"))
+            ajustes.push(
+                "temperature_source = 'manual'",
+                "temperature_confidence = NULL",
+            );
 
         const {
             rows: [contato],
@@ -150,6 +156,45 @@ export function atualizarContato(id, campos) {
             );
         return contato;
     });
+}
+
+// Devolve null se a equipe já escolheu a temperatura
+export function classificarPelaIa(id, temperatura, certeza) {
+    return emTransacao(async (db) => {
+        const {
+            rows: [antes],
+        } = await db.query(
+            "SELECT temperature, temperature_source FROM contacts WHERE id = $1 FOR UPDATE",
+            [id],
+        );
+        if (antes?.temperature_source !== "ia") return null;
+        const {
+            rows: [contato],
+        } = await db.query(
+            `UPDATE contacts SET temperature = $2, temperature_confidence = $3, updated_at = now()
+             WHERE id = $1 RETURNING ${COLUNAS_CONTATO}`,
+            [id, temperatura, certeza],
+        );
+        if (antes.temperature !== temperatura)
+            await registrar(
+                db,
+                id,
+                "temperatura",
+                `IA classificou como ${TEMPERATURAS[temperatura]} (${Math.round(certeza * 100)}% de certeza)`,
+            );
+        return contato;
+    });
+}
+
+export async function liberarTemperatura(id) {
+    const {
+        rows: [contato],
+    } = await pool.query(
+        `UPDATE contacts SET temperature_source = 'ia', updated_at = now()
+         WHERE id = $1 RETURNING ${COLUNAS_CONTATO}`,
+        [id],
+    );
+    return contato ?? null;
 }
 
 function montarFiltros({ busca, status, etapa, temperatura, etiqueta }) {

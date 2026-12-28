@@ -1,28 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { chamarApi } from "../api.js";
+import {
+    Button,
+    Drawer,
+    Dropdown,
+    Label,
+    Tabs,
+    Toast,
+    Tooltip,
+    toast,
+} from "@heroui/react";
+import { chamarApi, enviarArquivo } from "../api.js";
 import { conectarSocket } from "../socket.js";
-import { formatarHora, formatarTelefone } from "../telefone.js";
 import { Icone } from "../icones.jsx";
-import Midia from "../Midia.jsx";
 import {
     Avatar,
+    PERMISSOES,
     STATUS,
+    StatusContato,
     Temperatura,
+    Vazio,
     formatarQuando,
     rotuloDe,
     useDados,
 } from "../crm/comum.jsx";
+import Atendentes from "../crm/Atendentes.jsx";
+import { Busca } from "../crm/Busca.jsx";
+import { Confirmacao, confirmar } from "../crm/Confirmacao.jsx";
 import Contatos from "../crm/Contatos.jsx";
+import Conversa from "../crm/Conversa.jsx";
 import Ficha from "../crm/Ficha.jsx";
 import Funil from "../crm/Funil.jsx";
+import { IconeMenu } from "../crm/IconeMenu.jsx";
+import Login from "../crm/Login.jsx";
+import { TrocarSenha } from "../crm/TrocarSenha.jsx";
 import Painel from "../crm/Painel.jsx";
+import { usePresenca } from "../crm/presenca.js";
+import { Sininho } from "../crm/Sininho.jsx";
 import Tarefas from "../crm/Tarefas.jsx";
-import {
-    EditorRespostas,
-    MenuRespostas,
-    filtrarRespostas,
-    preencher,
-} from "../crm/Respostas.jsx";
+import { useTelaLarga, useTema } from "../crm/tema.js";
 import "../crm.css";
 
 const TELAS = [
@@ -31,6 +46,7 @@ const TELAS = [
     { valor: "funil", rotulo: "Funil" },
     { valor: "tarefas", rotulo: "Tarefas" },
     { valor: "painel", rotulo: "Painel" },
+    { valor: "atendentes", rotulo: "Atendentes", soAdmin: true },
 ];
 
 // A tela fica no endereço (/crm#funil): recarregar e voltar funcionam
@@ -72,7 +88,11 @@ function doServidor(m) {
         direction: m.direction,
         body: m.body,
         midia: m.midia,
+        sticker: m.sticker,
         sent_at: m.sent_at,
+        editada_em: m.edited_at,
+        original: m.original_body,
+        reacao: m.reaction,
         estado: "salva",
     };
 }
@@ -88,7 +108,61 @@ function juntar(atuais, novas) {
     );
 }
 
+// Decide entre o login e o CRM
 export default function Crm() {
+    const [sessao, setSessao] = useState(null);
+    const [falhou, setFalhou] = useState(false);
+    const [tema, trocarTema] = useTema();
+
+    const carregar = useCallback(() => {
+        setFalhou(false);
+        chamarApi("/api/sessao")
+            .then(setSessao)
+            .catch(() => setFalhou(true));
+    }, []);
+
+    useEffect(() => {
+        carregar();
+        window.addEventListener("sessao:encerrada", carregar);
+        return () => window.removeEventListener("sessao:encerrada", carregar);
+    }, [carregar]);
+
+    const mudarUsuario = useCallback(
+        (usuario) => setSessao((s) => ({ ...s, usuario })),
+        [],
+    );
+
+    if (sessao?.usuario)
+        return (
+            <Central
+                key={sessao.usuario.id}
+                usuario={sessao.usuario}
+                onUsuario={mudarUsuario}
+                tema={tema}
+                trocarTema={trocarTema}
+            />
+        );
+    if (sessao)
+        return (
+            <Login
+                primeiroAcesso={sessao.primeiroAcesso}
+                onEntrar={mudarUsuario}
+            />
+        );
+    return (
+        <div className="crm grid min-h-dvh place-items-center bg-background text-foreground">
+            {falhou && (
+                <div className="flex flex-col items-center gap-4 text-center text-muted">
+                    <p>Sem conexão com o servidor.</p>
+                    <Button onPress={carregar}>Tentar de novo</Button>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function Central({ usuario, onUsuario, tema, trocarTema }) {
+    const admin = usuario.role === "admin";
     const [buscaDigitada, setBuscaDigitada] = useState("");
     const [filtro, setFiltro] = useState({ busca: "", status: "" });
     const [contatos, setContatos] = useState([]);
@@ -102,13 +176,27 @@ export default function Crm() {
     const [contatoAberto, setContatoAberto] = useState(null);
     const [mensagens, setMensagens] = useState([]);
     const [cursorMensagens, setCursorMensagens] = useState(null);
+    const [analise, setAnalise] = useState(null); // da IA, para a conversa aberta
+    const [analiseNova, setAnaliseNova] = useState(null); // último aviso, de qualquer conversa
 
     const [tela, setTela] = useState(lerTela);
     const [ficha, setFicha] = useState(null); // contato aberto na gaveta
     const [fichaAoLado, setFichaAoLado] = useState(
         () => window.innerWidth >= 1400,
     );
+    const cabeAoLado = useTelaLarga("(min-width: 1280px)"); // senão, a ficha abre na gaveta
+    const [trocandoSenha, setTrocandoSenha] = useState(false);
     const [versao, setVersao] = useState(0); // muda para as telas recarregarem
+
+    const { dados: equipeLida, recarregar: recarregarEquipe } = useDados(
+        "/api/atendentes",
+        usuario.role,
+    );
+    const equipe = equipeLida ?? [];
+    const { dados: avisos, recarregar: recarregarAvisos } = useDados(
+        "/api/notificacoes",
+        conectado,
+    );
 
     const telaRef = useRef(tela);
     const filtroRef = useRef(filtro);
@@ -181,6 +269,46 @@ export default function Crm() {
         setCursorMensagens(dados.proximoCursor);
     }, []);
 
+    const receberAnalise = useCallback((id, nova) => {
+        if (abertoRef.current !== id) return;
+        // A resposta da API pode chegar depois de um aviso mais novo
+        setAnalise((atual) =>
+            nova && atual?.atualizadaEm > nova.atualizadaEm ? atual : nova,
+        );
+    }, []);
+
+    // Pedir a análise custa tokens: só com a conversa na tela, e o servidor só refaz se algo mudou
+    const esperaAnalise = useRef(null);
+    const carregarAnalise = useCallback(() => {
+        clearTimeout(esperaAnalise.current);
+        const id = abertoRef.current;
+        if (!id || telaRef.current !== "conversas" || document.hidden) return;
+        chamarApi(`/api/contacts/${id}/ia`)
+            .then((nova) => receberAnalise(id, nova))
+            .catch(() => {
+                // Sem IA ou sem conexão: não fica "analisando" para sempre
+                if (abertoRef.current === id)
+                    setAnalise((atual) => atual && { ...atual, status: "pronta" });
+            });
+    }, [receberAnalise]);
+
+    // O cliente escreveu: espera ele terminar, para várias mensagens virarem uma análise só
+    const analisarEmBreve = useCallback(() => {
+        setAnalise((atual) => ({ ...atual, status: "pendente" }));
+        clearTimeout(esperaAnalise.current);
+        esperaAnalise.current = setTimeout(carregarAnalise, 1500);
+    }, [carregarAnalise]);
+
+    // Voltou para a aba do navegador ou para a tela de conversas
+    useEffect(() => {
+        carregarAnalise();
+        document.addEventListener("visibilitychange", carregarAnalise);
+        return () => {
+            document.removeEventListener("visibilitychange", carregarAnalise);
+            clearTimeout(esperaAnalise.current);
+        };
+    }, [tela, carregarAnalise]);
+
     const aplicarContato = useCallback((contato) => {
         setContatos((lista) =>
             atualizarLista(lista, contato, filtroRef.current),
@@ -216,12 +344,26 @@ export default function Crm() {
         [fecharConversa, aplicarContato],
     );
 
+    // Sem contato, marca todos os avisos
+    function marcarAvisosLidos(contatoId) {
+        chamarApi("/api/notificacoes/lidas", {
+            method: "POST",
+            body: { contatoId },
+        })
+            .then(recarregarAvisos)
+            .catch(() => {});
+    }
+
     async function abrirContato(contato) {
         abertoRef.current = contato.id;
         setContatoAberto(contato);
         setMensagens([]);
         setCursorMensagens(null);
+        setAnalise(null);
         carregarMensagens(contato.id).catch(console.error);
+        // Vindo de outra tela, quem carrega é o efeito que acompanha a tela
+        carregarAnalise();
+        if (avisos?.naoLidas) marcarAvisosLidos(contato.id);
         if (contato.unread_count > 0) {
             chamarApi(`/api/contacts/${contato.id}/read`, { method: "POST" })
                 .then(aplicarContato)
@@ -235,26 +377,59 @@ export default function Crm() {
         abrirContato(contato);
     }
 
+    async function abrirAviso({ contact_id }) {
+        try {
+            conversarCom(await chamarApi(`/api/contacts/${contact_id}`));
+        } catch (erro) {
+            toast.danger(`Não foi possível abrir: ${erro.message}`);
+        }
+    }
+
+    async function repassar({ id, name }, atendenteId) {
+        try {
+            const contato = await chamarApi(`/api/contacts/${id}/responsavel`, {
+                method: "PUT",
+                body: { atendenteId },
+            });
+            aplicarContato(contato);
+            if (atendenteId && atendenteId !== usuario.id)
+                toast.success(`${contato.owner} foi avisado da conversa com ${name}`);
+        } catch (erro) {
+            toast.danger(`Não foi possível repassar: ${erro.message}`);
+        }
+    }
+
+    async function sair() {
+        if (!(await confirmar({ titulo: "Sair do CRM?", botao: "Sair" }))) return;
+        try {
+            await chamarApi("/api/sair", { method: "POST" });
+            window.location.reload(); // limpa tudo o que estava na memória
+        } catch (erro) {
+            toast.danger(`Não foi possível sair: ${erro.message}`);
+        }
+    }
+
     async function abrirFicha(id) {
         try {
             setFicha(await chamarApi(`/api/contacts/${id}`));
         } catch (erro) {
-            window.alert(`Não foi possível abrir: ${erro.message}`);
+            toast.danger(`Não foi possível abrir: ${erro.message}`);
         }
     }
 
     async function apagarContato({ id, name }) {
         if (
-            !window.confirm(
-                `Apagar o contato ${name}? As mensagens, notas e tarefas também serão apagadas.`,
-            )
+            !(await confirmar({
+                titulo: `Apagar o contato ${name}?`,
+                texto: "As mensagens, notas e tarefas também serão apagadas.",
+            }))
         )
             return;
         try {
             await chamarApi(`/api/contacts/${id}`, { method: "DELETE" });
             removerContatoDaTela(id);
         } catch (erro) {
-            window.alert(`Não foi possível apagar: ${erro.message}`);
+            toast.danger(`Não foi possível apagar: ${erro.message}`);
         }
     }
 
@@ -268,6 +443,8 @@ export default function Crm() {
                 .catch(() => {});
     }, [tela]);
 
+    const { online, digitando, ouvirClientes, receberOnline } = usePresenca();
+
     const socketRef = useRef(null);
     const avisarDigitando = useCallback((telefone, digitando) => {
         // Sem conexão, o aviso é descartado: depois ele já não vale mais
@@ -280,8 +457,36 @@ export default function Crm() {
     recarregarRef.current = () => {
         avisarMudanca();
         carregarContatos().catch(() => {});
-        if (abertoRef.current)
+        if (abertoRef.current) {
             carregarMensagens(abertoRef.current).catch(() => {});
+            carregarAnalise();
+        }
+    };
+
+    const avisoRef = useRef(null);
+    avisoRef.current = (aviso) => {
+        recarregarAvisos();
+        toast(`${aviso.from_name} repassou uma conversa para você`, {
+            description: aviso.contact_name,
+            actionProps: {
+                children: "Abrir",
+                onPress: () => {
+                    toast.clear();
+                    abrirAviso(aviso);
+                },
+            },
+        });
+    };
+
+    // Alguém entrou, saiu ou mudou de permissão: os responsáveis podem ter mudado
+    const equipeRef = useRef(null);
+    equipeRef.current = () => {
+        recarregarEquipe();
+        recarregarRef.current();
+        if (abertoRef.current)
+            chamarApi(`/api/contacts/${abertoRef.current}`)
+                .then(aplicarContato)
+                .catch(() => {});
     };
 
     useEffect(() => {
@@ -290,9 +495,16 @@ export default function Crm() {
 
         socket.on("connect", () => {
             setConectado(true);
-            socket.emit("crm:entrar", () => recarregarRef.current());
+            socket.emit("crm:entrar", ({ ok, semSessao, clientesOnline }) => {
+                if (ok) {
+                    receberOnline(clientesOnline);
+                    recarregarRef.current();
+                } else if (semSessao)
+                    window.dispatchEvent(new Event("sessao:encerrada"));
+            });
         });
         socket.on("disconnect", () => setConectado(false));
+        ouvirClientes(socket);
 
         socket.on("mensagem:nova", ({ mensagem, contato }) => {
             let contatoAtual = contato;
@@ -300,6 +512,7 @@ export default function Crm() {
                 setMensagens((atuais) =>
                     juntar(atuais, [doServidor(mensagem)]),
                 );
+                if (mensagem.direction === "in") analisarEmBreve();
                 // A conversa está aberta: a mensagem do cliente já foi "lida"
                 if (
                     mensagem.direction === "in" &&
@@ -314,15 +527,33 @@ export default function Crm() {
             aplicarContato(contatoAtual);
         });
 
-        socket.on("mensagem:atualizada", ({ mensagem }) => {
+        socket.on("mensagem:atualizada", ({ mensagem, contato }) => {
             setMensagens((atuais) =>
                 atuais.map((m) =>
                     m.id === mensagem.id ? doServidor(mensagem) : m,
                 ),
             );
+            if (contato) aplicarContato(contato);
+            // O áudio do cliente foi transcrito ou o texto foi editado
+            if (
+                mensagem.contact_id === abertoRef.current &&
+                mensagem.direction === "in"
+            )
+                carregarAnalise();
+        });
+
+        socket.on("analise:atualizada", (aviso) => {
+            receberAnalise(aviso.contatoId, aviso.analise);
+            setAnaliseNova(aviso);
         });
 
         socket.on("contato:atualizado", aplicarContato);
+        socket.on("notificacao:nova", (aviso) => avisoRef.current(aviso));
+        socket.on("equipe:atualizada", () => equipeRef.current());
+        socket.on("usuario:atualizado", onUsuario);
+        socket.on("sessao:encerrada", () =>
+            window.dispatchEvent(new Event("sessao:encerrada")),
+        );
 
         socket.on("contato:removido", ({ id }) => removerContatoDaTela(id));
         socket.on("conversa:apagada", conversaApagada);
@@ -332,61 +563,89 @@ export default function Crm() {
                 setMensagens((atuais) =>
                     atuais.filter((m) => m.id !== mensagemId),
                 );
+                carregarAnalise();
             }
             aplicarContato(contato);
         });
 
         return () => socket.close();
-    }, [aplicarContato, removerContatoDaTela, conversaApagada, avisarMudanca]);
+    }, [
+        aplicarContato,
+        removerContatoDaTela,
+        conversaApagada,
+        avisarMudanca,
+        receberAnalise,
+        carregarAnalise,
+        analisarEmBreve,
+        onUsuario,
+        ouvirClientes,
+        receberOnline,
+    ]);
 
-    async function responder(texto) {
+    // "anexo" = { arquivo, midia }. Ao tentar de novo, "mediaId" evita mandar o arquivo outra vez
+    async function responder(texto, anexo) {
         const id = contatoAberto.id;
-        const temporaria = `tmp-${crypto.randomUUID()}`;
-        setMensagens((atuais) =>
+        const chave = `tmp-${crypto.randomUUID()}`;
+        const naTela = (mudar) => {
+            if (abertoRef.current === id) setMensagens(mudar); // a pessoa pode ter trocado de conversa
+        };
+        const alterar = (campos) =>
+            naTela((atuais) =>
+                atuais.map((m) => (m.chave === chave ? { ...m, ...campos } : m)),
+            );
+
+        naTela((atuais) =>
             juntar(atuais, [
                 {
-                    chave: temporaria,
+                    chave,
                     direction: "out",
                     body: texto,
                     sent_at: new Date().toISOString(),
                     estado: "enviando",
+                    ...anexo,
                 },
             ]),
         );
         try {
+            let mediaId = anexo?.mediaId;
+            if (anexo && !mediaId) {
+                ({ id: mediaId } = await enviarArquivo(
+                    anexo.arquivo,
+                    anexo.midia.duracao,
+                    "/api/midias",
+                ));
+                alterar({ mediaId });
+            }
             const { mensagem, contato } = await chamarApi(
                 `/api/contacts/${id}/messages`,
-                { method: "POST", body: { text: texto } },
+                { method: "POST", body: { text: texto, mediaId } },
             );
-            setMensagens((atuais) =>
-                juntar(
-                    atuais.filter((m) => m.chave !== temporaria),
-                    [doServidor(mensagem)],
-                ),
-            );
+            naTela((atuais) => {
+                const semTemporaria = atuais.filter((m) => m.chave !== chave);
+                // Se já chegou pelo tempo real, pode estar mais nova que esta resposta
+                return semTemporaria.some((m) => m.id === mensagem.id)
+                    ? semTemporaria
+                    : juntar(semTemporaria, [doServidor(mensagem)]);
+            });
+            if (anexo) URL.revokeObjectURL(anexo.midia.url);
             aplicarContato(contato);
         } catch {
-            setMensagens((atuais) =>
-                atuais.map((m) =>
-                    m.chave === temporaria ? { ...m, estado: "erro" } : m,
-                ),
-            );
+            alterar({ estado: "erro" });
         }
     }
 
-    function reenviar(mensagem) {
-        setMensagens((atuais) =>
-            atuais.filter((m) => m.chave !== mensagem.chave),
-        );
-        responder(mensagem.body);
+    function reenviar({ chave, body, arquivo, midia, mediaId }) {
+        setMensagens((atuais) => atuais.filter((m) => m.chave !== chave));
+        responder(body, arquivo && { arquivo, midia, mediaId });
     }
 
     async function apagarConversa() {
         const { id, name } = contatoAberto;
         if (
-            !window.confirm(
-                `Apagar a conversa com ${name}? Todas as mensagens serão apagadas. O contato continua cadastrado.`,
-            )
+            !(await confirmar({
+                titulo: `Apagar a conversa com ${name}?`,
+                texto: "Todas as mensagens serão apagadas. O contato continua cadastrado.",
+            }))
         )
             return;
         try {
@@ -396,12 +655,13 @@ export default function Crm() {
                 }),
             );
         } catch (erro) {
-            window.alert(`Não foi possível apagar: ${erro.message}`);
+            toast.danger(`Não foi possível apagar: ${erro.message}`);
         }
     }
 
     async function apagarUmaMensagem(mensagem) {
-        if (!window.confirm("Apagar esta mensagem?")) return;
+        const texto = "Ela também some da conversa do cliente.";
+        if (!(await confirmar({ titulo: "Apagar esta mensagem?", texto }))) return;
         try {
             const { contato } = await chamarApi(
                 `/api/contacts/${contatoAberto.id}/messages/${mensagem.id}`,
@@ -412,74 +672,118 @@ export default function Crm() {
             );
             aplicarContato(contato);
         } catch (erro) {
-            window.alert(`Não foi possível apagar: ${erro.message}`);
+            toast.danger(`Não foi possível apagar: ${erro.message}`);
         }
     }
 
     async function mudarStatus(status) {
-        const contato = await chamarApi(`/api/contacts/${contatoAberto.id}`, {
-            method: "PATCH",
-            body: { status },
-        });
-        aplicarContato(contato);
+        try {
+            aplicarContato(
+                await chamarApi(`/api/contacts/${contatoAberto.id}`, {
+                    method: "PATCH",
+                    body: { status },
+                }),
+            );
+        } catch (erro) {
+            toast.danger(`Não foi possível mudar o status: ${erro.message}`);
+        }
     }
 
+    // No celular, volta da conversa para a lista
+    function voltarParaLista() {
+        abertoRef.current = null;
+        setContatoAberto(null);
+        setMensagens([]);
+    }
+
+    function abrirFichaDaConversa() {
+        if (cabeAoLado) setFichaAoLado(true);
+        else setFicha(contatoAberto);
+    }
+
+    const comFichaAoLado = contatoAberto && fichaAoLado && cabeAoLado;
+    const cartao = "rounded-3xl bg-surface shadow-surface";
+
     return (
-        <div className="crm com-menu">
-            <nav className="crm-menu" aria-label="Seções do CRM">
-                {TELAS.map((t) => (
-                    <a
-                        key={t.valor}
-                        href={`#${t.valor}`}
-                        aria-current={tela === t.valor ? "page" : undefined}
-                    >
-                        <Icone nome={t.valor} />
-                        {t.rotulo}
-                    </a>
-                ))}
-            </nav>
+        <div className="crm flex h-dvh flex-col-reverse overflow-hidden bg-background text-foreground md:flex-row">
+            <Menu
+                tela={tela}
+                usuario={usuario}
+                tema={tema}
+                onTrocarTema={trocarTema}
+                onTrocarSenha={() => setTrocandoSenha(true)}
+                onSair={sair}
+            />
 
             {/* Só esconde: o texto que estava sendo digitado não se perde */}
             <div
-                className={`crm-conversas ${contatoAberto && fichaAoLado ? "com-ficha" : ""}`}
-                hidden={tela !== "conversas"}
+                className={`min-h-0 min-w-0 flex-1 gap-3 p-2 md:p-3 ${tela === "conversas" ? "flex" : "hidden"}`}
             >
-                <aside className="crm-lateral">
-                    <header className="crm-marca">
-                        <div className="sim-avatar">C</div>
-                        <div className="sim-titulo">
-                            <strong>ChatFlow CRM</strong>
-                            <span>{conectado ? "online" : "reconectando..."}</span>
+                <aside
+                    className={`${cartao} min-h-0 w-full flex-col overflow-hidden md:flex md:w-80 md:shrink-0 ${contatoAberto ? "hidden" : "flex"}`}
+                >
+                    <header className="flex flex-col gap-3 p-4 pb-3">
+                        <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-1.5">
+                                <h1 className="text-xl font-semibold tracking-tight">
+                                    Conversas
+                                </h1>
+                                <Sininho
+                                    avisos={avisos?.notificacoes ?? []}
+                                    naoLidas={avisos?.naoLidas ?? 0}
+                                    onAbrir={abrirAviso}
+                                    onMarcarTodas={() => marcarAvisosLidos()}
+                                />
+                            </div>
+                            <span className="flex items-center gap-1.5 text-xs text-muted">
+                                <span
+                                    className={`size-2 rounded-full ${conectado ? "bg-success" : "bg-warning"}`}
+                                />
+                                {conectado ? "online" : "reconectando..."}
+                            </span>
                         </div>
+                        <Busca
+                            rotulo="Buscar conversa"
+                            className="w-full"
+                            variante="secondary"
+                            placeholder="Buscar nome ou telefone..."
+                            valor={buscaDigitada}
+                            onMudar={setBuscaDigitada}
+                        />
+                        <Tabs
+                            selectedKey={filtro.status || "todos"}
+                            onSelectionChange={(chave) =>
+                                setFiltro((f) => ({
+                                    ...f,
+                                    status: chave === "todos" ? "" : chave,
+                                }))
+                            }
+                        >
+                            <Tabs.ListContainer>
+                                <Tabs.List
+                                    aria-label="Filtrar por status"
+                                    className="*:h-8 *:px-1.5 *:text-xs"
+                                >
+                                    {[
+                                        { valor: "todos", rotulo: "Todos" },
+                                        ...STATUS,
+                                    ].map((s) => (
+                                        <Tabs.Tab key={s.valor} id={s.valor}>
+                                            {s.valor === "em_atendimento"
+                                                ? "Atendendo"
+                                                : s.rotulo}
+                                            <Tabs.Indicator />
+                                        </Tabs.Tab>
+                                    ))}
+                                </Tabs.List>
+                            </Tabs.ListContainer>
+                        </Tabs>
                     </header>
 
-                    <div className="crm-busca">
-                        <input
-                            value={buscaDigitada}
-                            onChange={(e) => setBuscaDigitada(e.target.value)}
-                            placeholder="Buscar nome ou telefone..."
-                        />
-                    </div>
-
-                    <nav className="crm-filtros">
-                        {[{ valor: "", rotulo: "Todos" }, ...STATUS].map((s) => (
-                            <button
-                                key={s.valor}
-                                type="button"
-                                className={filtro.status === s.valor ? "ativo" : ""}
-                                onClick={() =>
-                                    setFiltro((f) => ({ ...f, status: s.valor }))
-                                }
-                            >
-                                {s.rotulo}
-                            </button>
-                        ))}
-                    </nav>
-
-                    <ul className="crm-contatos">
+                    <ul className="flex-1 overflow-y-auto px-2 pb-2 scrollbar">
                         {contatos.length === 0 && (
-                            <li className="crm-vazio">
-                                Nenhuma conversa por aqui.
+                            <li>
+                                <Vazio>Nenhuma conversa por aqui.</Vazio>
                             </li>
                         )}
                         {contatos.map((c) => (
@@ -487,27 +791,33 @@ export default function Crm() {
                                 key={c.id}
                                 contato={c}
                                 ativo={c.id === contatoAberto?.id}
+                                online={online.has(c.phone)}
+                                digitando={digitando.has(c.phone)}
                                 onAbrir={() => abrirContato(c)}
                             />
                         ))}
                         {cursorContatos && (
-                            <li>
-                                <button
-                                    type="button"
-                                    className="crm-mais"
-                                    onClick={() => carregarContatos(cursorContatos)}
+                            <li className="p-2 text-center">
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onPress={() => carregarContatos(cursorContatos)}
                                 >
                                     Carregar mais
-                                </button>
+                                </Button>
                             </li>
                         )}
                     </ul>
                 </aside>
 
-                <section className="crm-conversa">
+                <section
+                    className={`${cartao} min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex ${contatoAberto ? "flex" : "hidden"}`}
+                >
                     {contatoAberto ? (
                         <Conversa
                             contato={contatoAberto}
+                            online={online.has(contatoAberto.phone)}
+                            digitando={digitando.has(contatoAberto.phone)}
                             mensagens={mensagens}
                             temMaisAntigas={Boolean(cursorMensagens)}
                             onCarregarAntigas={() =>
@@ -517,28 +827,50 @@ export default function Crm() {
                             onDigitando={avisarDigitando}
                             onReenviar={reenviar}
                             semIa={semIa}
-                            fichaAberta={fichaAoLado}
-                            onFicha={() => setFichaAoLado((v) => !v)}
+                            analise={analise}
+                            onAnalise={receberAnalise}
+                            fichaAberta={Boolean(comFichaAoLado)}
+                            onAbrirFicha={abrirFichaDaConversa}
+                            onFicha={() =>
+                                comFichaAoLado
+                                    ? setFichaAoLado(false)
+                                    : abrirFichaDaConversa()
+                            }
+                            equipe={equipe}
+                            usuario={usuario}
+                            onRepassar={repassar}
                             onMudarStatus={mudarStatus}
+                            onVoltar={voltarParaLista}
                             onApagarConversa={apagarConversa}
                             onApagarMensagem={apagarUmaMensagem}
                         />
                     ) : (
-                        <div className="crm-nada">
-                            <div className="sim-logo">💬</div>
+                        <div className="m-auto flex flex-col items-center gap-4 p-6 text-center text-balance text-muted">
+                            <span className="grid size-14 place-items-center rounded-2xl bg-accent-soft text-accent-soft-foreground [&_.icone]:size-7">
+                                <Icone nome="conversas" />
+                            </span>
                             <p>Escolha uma conversa para começar o atendimento.</p>
                         </div>
                     )}
                 </section>
 
-                {contatoAberto && fichaAoLado && (
-                    <Ficha
-                        contato={contatoAberto}
-                        versao={versao}
-                        onContato={aplicarContato}
-                        onApagarContato={apagarContato}
-                        onFechar={() => setFichaAoLado(false)}
-                    />
+                {comFichaAoLado && (
+                    <aside
+                        className={`${cartao} w-80 shrink-0 overflow-hidden`}
+                        aria-label="Ficha do lead"
+                    >
+                        <Ficha
+                            contato={contatoAberto}
+                            versao={versao}
+                            equipe={equipe}
+                            admin={admin}
+                            classificaLeads={Boolean(ia?.classificaLeads)}
+                            onRepassar={repassar}
+                            onContato={aplicarContato}
+                            onApagarContato={apagarContato}
+                            onFechar={() => setFichaAoLado(false)}
+                        />
+                    </aside>
                 )}
             </div>
 
@@ -552,494 +884,212 @@ export default function Crm() {
             {tela === "funil" && (
                 <Funil
                     versao={versao}
+                    online={online}
+                    analiseNova={analiseNova}
                     onContato={aplicarContato}
                     onAbrirFicha={abrirFicha}
+                    onAbrirConversa={conversarCom}
                 />
             )}
             {tela === "tarefas" && (
                 <Tarefas versao={versao} onAbrirFicha={abrirFicha} />
             )}
             {tela === "painel" && <Painel versao={versao} />}
+            {tela === "atendentes" &&
+                (admin ? (
+                    <Atendentes usuario={usuario} versao={equipeLida} />
+                ) : (
+                    <div className="flex-1">
+                        <Vazio>Só administradores gerenciam a equipe.</Vazio>
+                    </div>
+                ))}
 
-            {ficha && (
-                <div
-                    className="ficha-gaveta"
-                    onClick={(e) =>
-                        e.target === e.currentTarget && setFicha(null)
-                    }
-                >
-                    <Ficha
-                        contato={ficha}
-                        versao={versao}
-                        onContato={aplicarContato}
-                        onAbrirConversa={conversarCom}
-                        onApagarContato={apagarContato}
-                        onFechar={() => setFicha(null)}
-                    />
-                </div>
+            <Drawer.Backdrop
+                isOpen={Boolean(ficha)}
+                onOpenChange={(abre) => !abre && setFicha(null)}
+            >
+                <Drawer.Content placement="right">
+                    <Drawer.Dialog
+                        aria-label="Ficha do lead"
+                        className="ficha-gaveta w-full p-0 sm:max-w-[420px]"
+                    >
+                        {ficha && (
+                            <Ficha
+                                contato={ficha}
+                                versao={versao}
+                                equipe={equipe}
+                                admin={admin}
+                                classificaLeads={Boolean(ia?.classificaLeads)}
+                                onRepassar={repassar}
+                                onContato={aplicarContato}
+                                onAbrirConversa={
+                                    tela === "conversas" ? undefined : conversarCom
+                                }
+                                onApagarContato={apagarContato}
+                                onFechar={() => setFicha(null)}
+                            />
+                        )}
+                    </Drawer.Dialog>
+                </Drawer.Content>
+            </Drawer.Backdrop>
+            {trocandoSenha && (
+                <TrocarSenha onFechar={() => setTrocandoSenha(false)} />
             )}
+            <Confirmacao />
+            <Toast.Provider placement="bottom end" />
         </div>
     );
 }
 
-function ItemContato({ contato, ativo, onAbrir }) {
+function Menu({ tela, usuario, tema, onTrocarTema, onTrocarSenha, onSair }) {
+    const admin = usuario.role === "admin";
+    const rotuloTema =
+        tema === "dark" ? "Mudar para o modo claro" : "Mudar para o modo escuro";
+    return (
+        <nav
+            className="flex shrink-0 items-center gap-1 border-t border-separator bg-surface px-2 py-1.5 md:w-21 md:flex-col md:border-t-0 md:bg-transparent md:py-4"
+            aria-label="Seções do CRM"
+        >
+            <span
+                className="mb-3 hidden size-10 place-items-center rounded-xl bg-accent text-accent-foreground md:grid"
+                title="ChatFlow CRM"
+            >
+                <Icone nome="conversas" />
+            </span>
+            {TELAS.filter((t) => admin || !t.soAdmin).map((t) => (
+                <a
+                    key={t.valor}
+                    href={`#${t.valor}`}
+                    aria-current={tela === t.valor ? "page" : undefined}
+                    className={`anima-icone flex flex-1 flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-medium text-muted outline-none hover:bg-default hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus aria-[current]:bg-accent-soft aria-[current]:text-accent-soft-foreground md:w-full md:flex-none md:py-2.5 ${t.soAdmin ? "max-md:hidden" : ""}`}
+                >
+                    <IconeMenu nome={t.valor} />
+                    {t.rotulo}
+                </a>
+            ))}
+            <div className="flex flex-col items-center gap-2 md:mt-auto">
+                <Tooltip delay={400}>
+                    <Button
+                        isIconOnly
+                        variant="ghost"
+                        className="anima-icone max-md:hidden"
+                        aria-label={rotuloTema}
+                        onPress={onTrocarTema}
+                    >
+                        <IconeMenu nome={tema === "dark" ? "sol" : "lua"} />
+                    </Button>
+                    <Tooltip.Content placement="right">{rotuloTema}</Tooltip.Content>
+                </Tooltip>
+                <Dropdown>
+                    <Button
+                        isIconOnly
+                        variant="ghost"
+                        className="rounded-full"
+                        aria-label={`Conta de ${usuario.name}`}
+                    >
+                        <Avatar
+                            contato={{ name: usuario.name, phone: usuario.id }}
+                            tamanho="sm"
+                        />
+                    </Button>
+                    <Dropdown.Popover placement="top start">
+                        <div className="max-w-64 px-3.5 pt-3 pb-1 text-sm">
+                            <strong className="block font-semibold wrap-anywhere">
+                                {usuario.name}
+                            </strong>
+                            <span className="wrap-anywhere text-muted">
+                                {usuario.username}
+                            </span>
+                            <span className="block text-xs text-muted">
+                                {rotuloDe(PERMISSOES, usuario.role)}
+                            </span>
+                        </div>
+                        <Dropdown.Menu
+                            aria-label="Conta"
+                            onAction={(acao) =>
+                                ({
+                                    equipe: () => {
+                                        window.location.hash = "atendentes";
+                                    },
+                                    tema: onTrocarTema,
+                                    senha: onTrocarSenha,
+                                    sair: onSair,
+                                })[acao]()
+                            }
+                        >
+                            {admin && (
+                                <Dropdown.Item id="equipe" textValue="Gerenciar atendentes">
+                                    <Icone nome="contatos" />
+                                    <Label>Gerenciar atendentes</Label>
+                                </Dropdown.Item>
+                            )}
+                            <Dropdown.Item id="tema" textValue={rotuloTema}>
+                                <Icone nome={tema === "dark" ? "sol" : "lua"} />
+                                <Label>{rotuloTema}</Label>
+                            </Dropdown.Item>
+                            <Dropdown.Item id="senha" textValue="Trocar senha">
+                                <Icone nome="cadeado" />
+                                <Label>Trocar senha</Label>
+                            </Dropdown.Item>
+                            <Dropdown.Item id="sair" textValue="Sair">
+                                <Icone nome="sair" />
+                                <Label>Sair</Label>
+                            </Dropdown.Item>
+                        </Dropdown.Menu>
+                    </Dropdown.Popover>
+                </Dropdown>
+            </div>
+        </nav>
+    );
+}
+
+function ItemContato({ contato, ativo, online, digitando, onAbrir }) {
+    const naoLida = contato.unread_count > 0;
     return (
         <li>
             <button
                 type="button"
-                className={`crm-item ${ativo ? "ativo" : ""}`}
+                aria-current={ativo || undefined}
+                className="crm-item flex w-full cursor-pointer items-start gap-3 rounded-2xl p-2.5 text-left outline-none hover:bg-default focus-visible:ring-2 focus-visible:ring-focus aria-[current]:bg-accent-soft"
                 onClick={onAbrir}
             >
-                <Avatar contato={contato} />
-                <div className="crm-item-meio">
-                    <div className="crm-item-linha">
-                        <strong>{contato.name}</strong>
+                <Avatar contato={contato} online={online} />
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="flex items-baseline gap-2">
+                        <strong className="flex-1 truncate text-sm font-semibold">
+                            {contato.name}
+                        </strong>
                         <time
-                            className={
-                                contato.unread_count > 0 ? "nao-lida" : ""
-                            }
+                            className={`text-xs ${naoLida ? "font-semibold text-accent-soft-foreground" : "text-muted"}`}
                         >
                             {formatarQuando(contato.last_message_at)}
                         </time>
-                    </div>
-                    <div className="crm-item-linha">
-                        <span className="crm-previa">
-                            {contato.last_message_preview}
+                    </span>
+                    <span className="flex items-center gap-2">
+                        <span
+                            className={`flex-1 truncate text-[13px] ${digitando ? "font-medium text-success-soft-foreground" : "text-muted"}`}
+                        >
+                            {digitando
+                                ? "digitando..."
+                                : contato.last_message_preview}
                         </span>
-                        {contato.unread_count > 0 && (
-                            <span className="crm-badge">
+                        {naoLida && (
+                            <span className="grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1.5 text-[11px] font-semibold text-accent-foreground">
                                 {contato.unread_count}
                             </span>
                         )}
-                    </div>
-                    <span className="crm-item-selos">
-                        <span className={`crm-status ${contato.status}`}>
-                            {rotuloDe(STATUS, contato.status)}
-                        </span>
-                        <Temperatura valor={contato.temperature} />
                     </span>
-                </div>
+                    <span className="mt-1 flex items-center gap-1">
+                        <StatusContato valor={contato.status} />
+                        <Temperatura valor={contato.temperature} />
+                        {contato.owner && (
+                            <span className="ml-auto min-w-0 truncate text-xs text-muted">
+                                {contato.owner}
+                            </span>
+                        )}
+                    </span>
+                </span>
             </button>
         </li>
-    );
-}
-
-function Transcricao({ midia, semIa }) {
-    const [erro, setErro] = useState("");
-
-    // O resultado chega pelo tempo real ("mensagem:atualizada")
-    async function tentarDeNovo(evento) {
-        evento.stopPropagation(); // não seleciona o balão
-        setErro("");
-        try {
-            await chamarApi(`/api/midias/${midia.id}/transcrever`, {
-                method: "POST",
-            });
-        } catch (e) {
-            setErro(e.message);
-        }
-    }
-
-    if (midia.statusTranscricao === "pronta")
-        return (
-            <div className="crm-transcricao">
-                <span>Transcrição por IA</span>
-                <p>{midia.transcricao}</p>
-            </div>
-        );
-    if (semIa)
-        return (
-            <div className="crm-transcricao">
-                Transcrição indisponível: IA não configurada.
-            </div>
-        );
-    if (midia.statusTranscricao === "pendente")
-        return <div className="crm-transcricao">Transcrevendo...</div>;
-    return (
-        <div className="crm-transcricao">
-            Sem transcrição
-            {(erro || midia.erroTranscricao) &&
-                `: ${erro || midia.erroTranscricao}`}
-            .{" "}
-            <button type="button" onClick={tentarDeNovo}>
-                Transcrever de novo
-            </button>
-        </div>
-    );
-}
-
-function Conversa({
-    contato,
-    mensagens,
-    temMaisAntigas,
-    onCarregarAntigas,
-    onResponder,
-    onDigitando,
-    onReenviar,
-    semIa,
-    fichaAberta,
-    onFicha,
-    onMudarStatus,
-    onApagarConversa,
-    onApagarMensagem,
-}) {
-    const [texto, setTexto] = useState("");
-    const [selecionada, setSelecionada] = useState(null); // balão clicado (mostra "Apagar")
-    const [analise, setAnalise] = useState(null); // resultado da IA
-    const [analisando, setAnalisando] = useState(false);
-    const [marcada, setMarcada] = useState(0); // resposta rápida em destaque
-    const [menuFechado, setMenuFechado] = useState(false); // fechado com Esc
-    const [editandoRespostas, setEditandoRespostas] = useState(false);
-    const digitandoAtalho = texto.startsWith("/");
-    const { dados: respostas, recarregar: recarregarRespostas } = useDados(
-        "/api/respostas",
-        digitandoAtalho, // ao digitar "/", busca o que a equipe mudou
-    );
-    const sugestoes = menuFechado
-        ? null
-        : filtrarRespostas(respostas ?? [], texto);
-    const fimDaLista = useRef(null);
-    const campoTexto = useRef(null);
-    const ultima = mensagens.at(-1)?.chave;
-
-    // Avisa o cliente enquanto o atendente digita: repete a cada 2 s e para após 4 s sem digitar
-    const digitacao = useRef({ telefone: null, avisadoEm: 0, parada: null });
-
-    const pararDigitacao = useCallback(() => {
-        const d = digitacao.current;
-        clearTimeout(d.parada);
-        if (d.telefone) onDigitando(d.telefone, false);
-        d.telefone = null;
-        d.avisadoEm = 0;
-    }, [onDigitando]);
-
-    function registrarDigitacao(novo) {
-        const d = digitacao.current;
-        if (!novo.trim()) return pararDigitacao();
-        clearTimeout(d.parada);
-        d.parada = setTimeout(pararDigitacao, 4000);
-        d.telefone = contato.phone;
-        if (Date.now() - d.avisadoEm < 2000) return;
-        d.avisadoEm = Date.now();
-        onDigitando(contato.phone, true);
-    }
-
-    // Trocou ou fechou a conversa: para de avisar o cliente anterior
-    useEffect(() => pararDigitacao, [contato.id, pararDigitacao]);
-
-    // Trocou de conversa: limpa a seleção e a análise da IA
-    useEffect(() => {
-        setSelecionada(null);
-        setAnalise(null);
-    }, [contato.id]);
-
-    async function analisarComIa() {
-        setAnalisando(true);
-        try {
-            setAnalise(
-                await chamarApi(`/api/contacts/${contato.id}/ia`, {
-                    method: "POST",
-                }),
-            );
-        } catch (erro) {
-            setAnalise({ erro: erro.message });
-        } finally {
-            setAnalisando(false);
-        }
-    }
-
-    // A sugestão vai para o campo de texto: o atendente revisa antes de enviar
-    function usarSugestao() {
-        setTexto(analise.sugestao);
-        setAnalise(null);
-        campoTexto.current?.focus();
-    }
-
-    // Rola para baixo só quando chega mensagem nova (não ao carregar as antigas)
-    useEffect(() => {
-        fimDaLista.current?.scrollIntoView({ behavior: "smooth" });
-    }, [ultima]);
-
-    function enviar(evento) {
-        evento?.preventDefault();
-        const corpo = texto.trim();
-        if (!corpo) return;
-        setTexto("");
-        pararDigitacao();
-        onResponder(corpo);
-    }
-
-    function mudarTexto(novo) {
-        setTexto(novo);
-        setMarcada(0);
-        setMenuFechado(false);
-    }
-
-    // A frase entra no campo: o atendente ainda pode ajustar antes de enviar
-    function usarResposta(resposta) {
-        mudarTexto(preencher(resposta, contato));
-        campoTexto.current?.focus();
-    }
-
-    function aoDigitar(evento) {
-        if (sugestoes && !evento.nativeEvent.isComposing) {
-            const passo = { ArrowDown: 1, ArrowUp: -1 }[evento.key];
-            if (passo && sugestoes.length) {
-                evento.preventDefault();
-                setMarcada(
-                    (marcada + passo + sugestoes.length) % sugestoes.length,
-                );
-                return;
-            }
-            if (evento.key === "Escape") return setMenuFechado(true);
-            if (
-                (evento.key === "Enter" && !evento.shiftKey) ||
-                (evento.key === "Tab" && sugestoes.length)
-            ) {
-                evento.preventDefault(); // um atalho errado não vai para o cliente
-                if (sugestoes[marcada]) usarResposta(sugestoes[marcada]);
-                return;
-            }
-        }
-        if (
-            evento.key === "Enter" &&
-            !evento.shiftKey &&
-            !evento.nativeEvent.isComposing
-        ) {
-            evento.preventDefault();
-            enviar();
-        }
-    }
-
-    return (
-        <>
-            <header className="crm-topo">
-                <Avatar contato={contato} />
-                <div className="crm-topo-nome">
-                    <strong>{contato.name}</strong>
-                    <span>{formatarTelefone(contato.phone)}</span>
-                </div>
-                <button
-                    type="button"
-                    className="crm-ia-botao"
-                    onClick={onFicha}
-                    aria-pressed={fichaAberta}
-                >
-                    Ficha
-                </button>
-                <button
-                    type="button"
-                    className="crm-ia-botao"
-                    onClick={analisarComIa}
-                    disabled={analisando || semIa}
-                    title={
-                        semIa
-                            ? "Configure a chave da IA no arquivo .env"
-                            : undefined
-                    }
-                >
-                    {semIa
-                        ? "IA indisponível"
-                        : analisando
-                          ? "Analisando..."
-                          : "✨ IA"}
-                </button>
-                <div
-                    className="crm-seletor-status"
-                    role="group"
-                    aria-label="Status do contato"
-                >
-                    {STATUS.map((s) => (
-                        <button
-                            key={s.valor}
-                            type="button"
-                            className={`${s.valor} ${contato.status === s.valor ? "ativo" : ""}`}
-                            onClick={() =>
-                                contato.status !== s.valor &&
-                                onMudarStatus(s.valor)
-                            }
-                        >
-                            {s.rotulo}
-                        </button>
-                    ))}
-                </div>
-                <button
-                    type="button"
-                    className="crm-apagar-conversa"
-                    onClick={onApagarConversa}
-                    title="Apagar conversa"
-                >
-                    🗑
-                </button>
-            </header>
-
-            {analise && (
-                <div className="crm-ia-painel">
-                    {analise.erro ? (
-                        <div className="crm-ia-topo">
-                            <span>
-                                Não foi possível analisar: {analise.erro}
-                            </span>
-                            <button
-                                type="button"
-                                className="crm-ia-fechar"
-                                onClick={() => setAnalise(null)}
-                                aria-label="Fechar"
-                            >
-                                ✕
-                            </button>
-                        </div>
-                    ) : (
-                        <>
-                            <div className="crm-ia-topo">
-                                <span
-                                    className={`crm-ia-intencao ${analise.intencao}`}
-                                >
-                                    {analise.intencaoRotulo}
-                                </span>
-                                <span className="crm-ia-fonte">
-                                    {analise.fonte === "ia"
-                                        ? `✨ IA · ${analise.modelo}`
-                                        : `Regras · ${analise.aviso}`}
-                                </span>
-                                <button
-                                    type="button"
-                                    className="crm-ia-fechar"
-                                    onClick={() => setAnalise(null)}
-                                    aria-label="Fechar"
-                                >
-                                    ✕
-                                </button>
-                            </div>
-                            <p className="crm-ia-resumo">{analise.resumo}</p>
-                            <div className="crm-ia-sugestao">
-                                <p>{analise.sugestao}</p>
-                                <button type="button" onClick={usarSugestao}>
-                                    Usar sugestão
-                                </button>
-                            </div>
-                        </>
-                    )}
-                </div>
-            )}
-
-            {/* Clicar no fundo da conversa tira a seleção */}
-            <main
-                className="crm-mensagens"
-                onClick={(e) =>
-                    e.target === e.currentTarget && setSelecionada(null)
-                }
-            >
-                {temMaisAntigas && (
-                    <button
-                        type="button"
-                        className="crm-mais"
-                        onClick={onCarregarAntigas}
-                    >
-                        Carregar mensagens anteriores
-                    </button>
-                )}
-                {mensagens.map((m) => (
-                    <div
-                        key={m.chave}
-                        className={`crm-balao ${m.direction === "out" ? "minha" : "deles"} ${selecionada === m.chave ? "selecionada" : ""}`}
-                        onClick={() =>
-                            m.id &&
-                            setSelecionada((atual) =>
-                                atual === m.chave ? null : m.chave,
-                            )
-                        }
-                    >
-                        {m.direction === "in" && (
-                            <Avatar contato={contato} pequeno />
-                        )}
-                        {m.midia && <Midia midia={m.midia} />}
-                        {m.midia?.tipo === "audio" && (
-                            <Transcricao midia={m.midia} semIa={semIa} />
-                        )}
-                        {m.body && <p>{m.body}</p>}
-                        <span className="crm-meta">
-                            {formatarHora(m.sent_at)}
-                            {m.direction === "out" && (
-                                <span className="crm-estado">
-                                    {m.estado === "enviando"
-                                        ? "🕓"
-                                        : m.estado === "erro"
-                                          ? "⚠️"
-                                          : "✓✓"}
-                                </span>
-                            )}
-                        </span>
-                        {selecionada === m.chave && (
-                            <button
-                                type="button"
-                                className="crm-apagar-msg"
-                                onClick={(e) => {
-                                    e.stopPropagation(); // não deixa o clique "desselecionar" o balão
-                                    setSelecionada(null);
-                                    onApagarMensagem(m);
-                                }}
-                            >
-                                🗑 Apagar
-                            </button>
-                        )}
-                        {m.estado === "erro" && (
-                            <button
-                                type="button"
-                                className="sim-reenviar"
-                                onClick={() => onReenviar(m)}
-                            >
-                                Não enviada. Tentar de novo
-                            </button>
-                        )}
-                    </div>
-                ))}
-                <div ref={fimDaLista} />
-            </main>
-
-            {editandoRespostas && (
-                <EditorRespostas
-                    respostas={respostas ?? []}
-                    onMudou={recarregarRespostas}
-                    onFechar={() => setEditandoRespostas(false)}
-                />
-            )}
-            <form className="sim-rodape" onSubmit={enviar}>
-                {sugestoes && (
-                    <MenuRespostas
-                        lista={sugestoes}
-                        marcada={marcada}
-                        contato={contato}
-                        onEscolher={usarResposta}
-                        onEditar={() => setEditandoRespostas(true)}
-                    />
-                )}
-                <textarea
-                    ref={campoTexto}
-                    rows={1}
-                    value={texto}
-                    onChange={(e) => {
-                        mudarTexto(e.target.value);
-                        registrarDigitacao(e.target.value);
-                    }}
-                    aria-controls={sugestoes ? "respostas-rapidas" : undefined}
-                    aria-activedescendant={
-                        sugestoes?.[marcada]
-                            ? `resposta-${sugestoes[marcada].id}`
-                            : undefined
-                    }
-                    onKeyDown={aoDigitar}
-                    placeholder={`Responder ${contato.name.split(" ")[0]}... ou / para respostas rápidas`}
-                    maxLength={4096}
-                />
-                <button
-                    type="submit"
-                    disabled={!texto.trim() || Boolean(sugestoes)}
-                    aria-label="Enviar"
-                >
-                    ➤
-                </button>
-            </form>
-        </>
     );
 }

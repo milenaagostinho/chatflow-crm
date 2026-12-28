@@ -1,6 +1,8 @@
 // Respostas rápidas: a lista que abre com "/" e a janela para editar as frases
 import { useState } from "react";
+import { Button, Input, Label, Modal, TextArea, TextField } from "@heroui/react";
 import { chamarApi } from "../api.js";
+import { confirmar } from "./Confirmacao.jsx";
 import { Erro } from "./comum.jsx";
 
 const semAcento = (texto) =>
@@ -27,17 +29,25 @@ export const preencher = (resposta, contato) =>
 
 export function MenuRespostas({ lista, marcada, contato, onEscolher, onEditar }) {
     return (
-        <div className="respostas-menu">
+        <div className="absolute inset-x-3 bottom-full z-10 mb-1 flex max-h-72 flex-col overflow-hidden rounded-2xl bg-overlay text-sm shadow-overlay">
             {lista.length === 0 && (
-                <p>Nenhuma resposta com esse atalho.</p>
+                <p className="px-4 pt-3 pb-1 text-muted">
+                    Nenhuma resposta com esse atalho.
+                </p>
             )}
-            <ul id="respostas-rapidas" role="listbox" aria-label="Respostas rápidas">
+            <ul
+                id="respostas-rapidas"
+                role="listbox"
+                aria-label="Respostas rápidas"
+                className="flex-1 overflow-y-auto p-1.5 scrollbar"
+            >
                 {lista.map((r, i) => (
                     <li
                         key={r.id}
                         id={`resposta-${r.id}`}
                         role="option"
                         aria-selected={i === marcada}
+                        className={`flex cursor-pointer gap-3 rounded-xl px-3 py-2 ${i === marcada ? "bg-accent-soft" : "hover:bg-default"}`}
                         ref={(el) =>
                             i === marcada &&
                             el?.scrollIntoView({ block: "nearest" })
@@ -47,14 +57,18 @@ export function MenuRespostas({ lista, marcada, contato, onEscolher, onEditar })
                             onEscolher(r);
                         }}
                     >
-                        <b>/{r.shortcut}</b>
-                        <span>{preencher(r, contato)}</span>
+                        <b className="min-w-24 font-medium text-accent-soft-foreground">
+                            /{r.shortcut}
+                        </b>
+                        <span className="truncate">{preencher(r, contato)}</span>
                     </li>
                 ))}
             </ul>
-            <button type="button" className="lead-link" onClick={onEditar}>
-                Editar respostas rápidas
-            </button>
+            <div className="border-t border-separator p-1.5">
+                <Button size="sm" variant="ghost" onPress={onEditar}>
+                    Editar respostas rápidas
+                </Button>
+            </div>
         </div>
     );
 }
@@ -90,7 +104,8 @@ export function EditorRespostas({ respostas, onMudou, onFechar }) {
     }
 
     async function apagar(resposta) {
-        if (!window.confirm(`Apagar a resposta /${resposta.shortcut}?`)) return;
+        const titulo = `Apagar a resposta /${resposta.shortcut}?`;
+        if (!(await confirmar({ titulo }))) return;
         try {
             await chamarApi(`/api/respostas/${resposta.id}`, {
                 method: "DELETE",
@@ -103,83 +118,95 @@ export function EditorRespostas({ respostas, onMudou, onFechar }) {
     }
 
     return (
-        <dialog
-            className="novo-contato respostas-editor"
-            ref={(d) => d && !d.open && d.showModal()}
-            onClose={onFechar}
-        >
-            <header>
-                <h3>Respostas rápidas</h3>
-                <button type="button" className="botao" onClick={onFechar}>
-                    Fechar
-                </button>
-            </header>
-            <ul>
-                {respostas.map((r) => (
-                    <li key={r.id}>
-                        <div>
-                            <b>/{r.shortcut}</b>
-                            <span>{r.body}</span>
-                        </div>
-                        <button
-                            type="button"
-                            className="botao"
-                            onClick={() => abrir(r)}
-                            aria-label={`Editar /${r.shortcut}`}
-                        >
-                            Editar
-                        </button>
-                        <button
-                            type="button"
-                            className="botao perigo"
-                            onClick={() => apagar(r)}
-                            aria-label={`Apagar /${r.shortcut}`}
-                        >
-                            Apagar
-                        </button>
-                    </li>
-                ))}
-            </ul>
-            <form onSubmit={salvar}>
-                <strong>
-                    {editando ? `Editar /${editando.shortcut}` : "Nova resposta"}
-                </strong>
-                <label className="ficha-campo">
-                    Atalho
-                    <input
-                        value={atalho}
-                        onChange={(e) => setAtalho(e.target.value)}
-                        placeholder="Ex.: obrigado"
-                        maxLength={31}
-                        required
-                    />
-                </label>
-                <label className="ficha-campo">
-                    Mensagem ({"{nome}"} vira o primeiro nome do cliente)
-                    <textarea
-                        value={texto}
-                        onChange={(e) => setTexto(e.target.value)}
-                        rows={3}
-                        maxLength={2000}
-                        required
-                    />
-                </label>
-                <Erro mensagem={erro} />
-                <footer className="ficha-acoes">
-                    {editando && (
-                        <button
-                            type="button"
-                            className="botao"
-                            onClick={() => abrir(null)}
-                        >
-                            Cancelar edição
-                        </button>
-                    )}
-                    <button type="submit" className="botao principal">
-                        {editando ? "Salvar" : "Adicionar"}
-                    </button>
-                </footer>
-            </form>
-        </dialog>
+        <Modal.Backdrop isOpen onOpenChange={(abre) => !abre && onFechar()}>
+            <Modal.Container scroll="inside">
+                <Modal.Dialog className="sm:max-w-[640px]">
+                    <Modal.CloseTrigger aria-label="Fechar" />
+                    <Modal.Header>
+                        <Modal.Heading>Respostas rápidas</Modal.Heading>
+                    </Modal.Header>
+                    <Modal.Body className="flex flex-col gap-5 p-1">
+                        <ul className="text-sm">
+                            {respostas.map((r) => (
+                                <li
+                                    key={r.id}
+                                    className="flex items-center gap-2 border-b border-separator py-2.5"
+                                >
+                                    <div className="min-w-0 flex-1">
+                                        <b className="font-medium text-accent-soft-foreground">
+                                            /{r.shortcut}
+                                        </b>
+                                        <p className="wrap-anywhere text-muted">
+                                            {r.body}
+                                        </p>
+                                    </div>
+                                    <Button
+                                        size="sm"
+                                        variant="tertiary"
+                                        aria-label={`Editar /${r.shortcut}`}
+                                        onPress={() => abrir(r)}
+                                    >
+                                        Editar
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        variant="danger-soft"
+                                        aria-label={`Apagar /${r.shortcut}`}
+                                        onPress={() => apagar(r)}
+                                    >
+                                        Apagar
+                                    </Button>
+                                </li>
+                            ))}
+                        </ul>
+                        <form className="flex flex-col gap-4" onSubmit={salvar}>
+                            <h3 className="font-semibold">
+                                {editando
+                                    ? `Editar /${editando.shortcut}`
+                                    : "Nova resposta"}
+                            </h3>
+                            <TextField
+                                variant="secondary"
+                                isRequired
+                                value={atalho}
+                                onChange={setAtalho}
+                            >
+                                <Label>Atalho</Label>
+                                <Input
+                                    placeholder="Ex.: obrigado"
+                                    maxLength={31}
+                                />
+                            </TextField>
+                            <TextField
+                                variant="secondary"
+                                isRequired
+                                value={texto}
+                                onChange={setTexto}
+                            >
+                                <Label>
+                                    Mensagem ({"{nome}"} vira o primeiro nome do
+                                    cliente)
+                                </Label>
+                                <TextArea rows={3} maxLength={2000} />
+                            </TextField>
+                            <Erro mensagem={erro} />
+                            <div className="flex justify-end gap-2">
+                                {editando && (
+                                    <Button
+                                        variant="tertiary"
+                                        onPress={() => abrir(null)}
+                                    >
+                                        Cancelar edição
+                                    </Button>
+                                )}
+                                <Button type="submit">
+                                    {editando ? "Salvar" : "Adicionar"}
+                                </Button>
+                            </div>
+                        </form>
+                    </Modal.Body>
+                </Modal.Dialog>
+            </Modal.Container>
+        </Modal.Backdrop>
     );
 }

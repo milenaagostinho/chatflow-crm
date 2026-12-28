@@ -5,8 +5,10 @@ export const STATUS_VALIDOS = ["novo", "em_atendimento", "fechado"];
 
 export const COLUNAS_CONTATO = `id, phone, name, status, unread_count,
   last_message_at, last_message_preview, created_at,
-  email, company, source, owner, deal_value::float8 AS deal_value, tags,
-  temperature, stage, stage_changed_at`;
+  email, company, source, deal_value::float8 AS deal_value, tags,
+  temperature, temperature_source, temperature_confidence::float8 AS temperature_confidence,
+  stage, stage_changed_at,
+  assigned_to, (SELECT u.name FROM users u WHERE u.id = assigned_to) AS owner`;
 
 export function criarCursor(data, id) {
     return Buffer.from(`${new Date(data).toISOString()}|${id}`).toString(
@@ -113,14 +115,32 @@ export async function listarMensagens(contatoId, { cursor, limite }) {
     };
 }
 
-export async function marcarComoLido(id) {
-    const {
-        rows: [contato],
-    } = await pool.query(
-        `UPDATE contacts SET unread_count = 0 WHERE id = $1 RETURNING ${COLUNAS_CONTATO}`,
-        [id],
+// Devolve até qual mensagem foi lida agora, ou null se não havia nenhuma por ler
+export async function marcarMensagensLidas(db, contatoId) {
+    const { rows } = await db.query(
+        `UPDATE messages SET read_at = now()
+         WHERE contact_id = $1 AND direction = 'in' AND read_at IS NULL
+         RETURNING id, read_at`,
+        [contatoId],
     );
-    return contato ?? null;
+    if (!rows.length) return null;
+    return {
+        ateId: Math.max(...rows.map((r) => Number(r.id))),
+        em: rows[0].read_at,
+    };
+}
+
+export function marcarComoLido(id) {
+    return emTransacao(async (db) => {
+        const {
+            rows: [contato],
+        } = await db.query(
+            `UPDATE contacts SET unread_count = 0 WHERE id = $1 RETURNING ${COLUNAS_CONTATO}`,
+            [id],
+        );
+        if (!contato) return null;
+        return { contato, lidas: await marcarMensagensLidas(db, id) };
+    });
 }
 
 // Apaga as mensagens e mantém o cadastro (notas, tarefas, etapa...)

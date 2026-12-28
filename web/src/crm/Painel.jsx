@@ -1,8 +1,10 @@
+import { Card } from "@heroui/react";
 import {
     ETAPAS,
     Erro,
     ORIGENS,
     TEMPERATURAS,
+    Tela,
     formatarDinheiro,
     useDados,
 } from "./comum.jsx";
@@ -12,15 +14,12 @@ export default function Painel({ versao }) {
     const fechados = dados ? dados.ganhos + dados.perdidos : 0;
 
     return (
-        <section className="tela">
-            <header className="tela-topo">
-                <h2>Painel</h2>
-            </header>
-            <div className="tela-corpo">
+        <Tela titulo="Painel">
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-px">
                 <Erro mensagem={erro} />
                 {dados && (
                     <>
-                        <dl className="numeros">
+                        <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
                             <Numero
                                 rotulo="Contatos"
                                 valor={dados.contatos}
@@ -52,8 +51,8 @@ export default function Painel({ versao }) {
                                         : `${dados.tarefas.atrasadas} atrasadas`
                                 }
                             />
-                        </dl>
-                        <div className="graficos">
+                        </div>
+                        <div className="grid items-start gap-3 lg:grid-cols-2 2xl:grid-cols-3">
                             <Barras
                                 titulo="Leads por etapa"
                                 opcoes={ETAPAS}
@@ -76,17 +75,19 @@ export default function Painel({ versao }) {
                     </>
                 )}
             </div>
-        </section>
+        </Tela>
     );
 }
 
 function Numero({ rotulo, valor, detalhe }) {
     return (
-        <div>
-            <dt>{rotulo}</dt>
-            <dd>{valor}</dd>
-            {detalhe && <dd className="detalhe">{detalhe}</dd>}
-        </div>
+        <Card>
+            <Card.Header>
+                <Card.Description>{rotulo}</Card.Description>
+                <p className="text-2xl font-semibold tracking-tight">{valor}</p>
+                {detalhe && <p className="text-xs text-muted">{detalhe}</p>}
+            </Card.Header>
+        </Card>
     );
 }
 
@@ -98,22 +99,34 @@ function Barras({ titulo, opcoes, totais }) {
     const soma = linhas.reduce((s, l) => s + l.total, 0) || 1;
     const maior = Math.max(1, ...linhas.map((l) => l.total));
     return (
-        <figure className="barras">
-            <figcaption>{titulo}</figcaption>
-            <ul>
-                {linhas.map((l) => (
-                    <li
-                        key={l.rotulo}
-                        title={`${l.rotulo}: ${l.total} (${Math.round((l.total / soma) * 100)}%)`}
-                    >
-                        <span>{l.rotulo}</span>
-                        <div>
-                            <i style={{ width: `${(l.total / maior) * 100}%` }} />
-                        </div>
-                        <b>{l.total}</b>
-                    </li>
-                ))}
-            </ul>
-        </figure>
+        <Card>
+            <Card.Header>
+                <Card.Title>{titulo}</Card.Title>
+            </Card.Header>
+            <Card.Content>
+                <ul className="text-sm">
+                    {linhas.map((l) => (
+                        <li
+                            key={l.rotulo}
+                            className="group grid grid-cols-[128px_1fr_36px] items-center gap-3 py-1.5"
+                            title={`${l.rotulo}: ${l.total} (${Math.round((l.total / soma) * 100)}%)`}
+                        >
+                            <span className="text-muted">{l.rotulo}</span>
+                            <span className="h-3.5">
+                                <span
+                                    className="block h-full rounded-r bg-accent group-hover:bg-accent-hover"
+                                    style={{
+                                        width: `${(l.total / maior) * 100}%`,
+                                    }}
+                                />
+                            </span>
+                            <b className="text-right font-medium tabular-nums">
+                                {l.total}
+                            </b>
+                        </li>
+                    ))}
+                </ul>
+            </Card.Content>
+        </Card>
     );
 }

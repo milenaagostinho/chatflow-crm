@@ -1,8 +1,11 @@
 // Informações da empresa no simulador. São dados fictícios: troque pelos da sua empresa.
+import foto from './imagens/empresa.jpg';
+
 export const EMPRESA = {
   nome: 'Empresa',
+  foto, // null = sem foto de perfil
   recado: 'Móveis planejados e esquadrias',
-  instagram: '@empresa.exemplo',
+  instagram: { perfil: '@empresa.exemplo', seguidores: 8350 },
   facebook: { pagina: 'Empresa Exemplo', seguidores: 12480 },
   // Um item por dia, começando no domingo. null = fechado
   horarios: [null, ['08:00', '18:00'], ['08:00', '18:00'], ['08:00', '18:00'], ['08:00', '18:00'], ['08:00', '18:00'], ['08:00', '12:00']],

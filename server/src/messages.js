@@ -1,6 +1,6 @@
-import { emTransacao } from "./db.js";
-import { COLUNAS_CONTATO } from "./contacts.js";
-import { COLUNAS_MENSAGEM, previaDaMensagem } from "./midia.js";
+import { emTransacao, pool } from "./db.js";
+import { COLUNAS_CONTATO, marcarMensagensLidas } from "./contacts.js";
+import { COLUNAS_MENSAGEM, ligarMidia, previaDaMensagem } from "./midia.js";
 
 export function salvarMensagemEntrada({
     externalId,
@@ -9,6 +9,7 @@ export function salvarMensagemEntrada({
     text,
     sentAt,
     mediaId,
+    stickerId,
 }) {
     return emTransacao(async (db) => {
         const {
@@ -29,23 +30,15 @@ export function salvarMensagemEntrada({
         const {
             rows: [inserida],
         } = await db.query(
-            `INSERT INTO messages (contact_id, direction, body, external_id, sent_at)
-       VALUES ($1, 'in', $2, $3, $4)
+            `INSERT INTO messages (contact_id, direction, body, external_id, sent_at, sticker)
+       VALUES ($1, 'in', $2, $3, $4, $5)
        ON CONFLICT (external_id) DO NOTHING
        RETURNING id`,
-            [contato.id, text, externalId, sentAt],
+            [contato.id, text, externalId, sentAt, stickerId ?? null],
         );
         if (!inserida) return { duplicada: true };
 
-        if (mediaId) {
-            const { rowCount } = await db.query(
-                `UPDATE media SET message_id = $2,
-           transcription_status = CASE WHEN kind = 'audio' THEN 'pendente' END
-         WHERE id = $1 AND message_id IS NULL`,
-                [mediaId, inserida.id],
-            );
-            if (!rowCount) throw new Error("arquivo da mensagem não encontrado");
-        }
+        if (mediaId) await ligarMidia(db, mediaId, inserida.id);
         const {
             rows: [mensagem],
         } = await db.query(
@@ -73,9 +66,33 @@ export function salvarMensagemEntrada({
     });
 }
 
-export function salvarMensagemSaida(contatoId, texto) {
+export function salvarMensagemSaida(contatoId, { texto, mediaId }) {
     const enviadoEm = new Date();
     return emTransacao(async (db) => {
+        // Trava o contato até o fim: a prévia e a contagem não se misturam com outra mensagem
+        const { rowCount } = await db.query(
+            "SELECT 1 FROM contacts WHERE id = $1 FOR UPDATE",
+            [contatoId],
+        );
+        if (!rowCount) return null;
+
+        const {
+            rows: [inserida],
+        } = await db.query(
+            `INSERT INTO messages (contact_id, direction, body, sent_at)
+       VALUES ($1, 'out', $2, $3)
+       RETURNING id`,
+            [contatoId, texto, enviadoEm],
+        );
+        if (mediaId) await ligarMidia(db, mediaId, inserida.id);
+        const {
+            rows: [mensagem],
+        } = await db.query(
+            `SELECT ${COLUNAS_MENSAGEM} FROM messages m WHERE m.id = $1`,
+            [inserida.id],
+        );
+
+        const lidas = await marcarMensagensLidas(db, contatoId);
         const {
             rows: [contato],
         } = await db.query(
@@ -89,20 +106,87 @@ export function salvarMensagemSaida(contatoId, texto) {
          updated_at = now()
        WHERE id = $1
        RETURNING ${COLUNAS_CONTATO}`,
-            [contatoId, enviadoEm, texto],
+            [contatoId, enviadoEm, previaDaMensagem(mensagem)],
         );
-        if (!contato) return null;
+        return { mensagem, contato, lidas };
+    });
+}
 
+export const MINUTOS_PARA_EDITAR = 5;
+
+// Devolve { mensagem, contato } ou { status, erro }
+export function editarMensagemEntrada({ externalId, phone, text }) {
+    return emTransacao(async (db) => {
+        const {
+            rows: [atual],
+        } = await db.query(
+            `SELECT m.id, m.contact_id, m.body, m.sticker, d.kind,
+               m.sent_at > now() - make_interval(mins => $3) AS no_prazo
+             FROM messages m JOIN contacts c ON c.id = m.contact_id
+               LEFT JOIN media d ON d.message_id = m.id
+             WHERE m.external_id = $1 AND c.phone = $2 AND m.direction = 'in'
+             FOR UPDATE OF m`,
+            [externalId, phone, MINUTOS_PARA_EDITAR],
+        );
+        if (!atual) return { status: 404, erro: "mensagem não encontrada" };
+        if (atual.sticker || atual.kind === "audio")
+            return { status: 400, erro: "só dá para editar texto" };
+        if (!text && !atual.kind)
+            return { status: 400, erro: "a mensagem não pode ficar vazia" };
+        if (!atual.no_prazo)
+            return {
+                status: 409,
+                erro: `só dá para editar até ${MINUTOS_PARA_EDITAR} minutos depois de enviar`,
+            };
+
+        // Salvar sem mudar nada não marca como editada
+        const mudou = text !== atual.body;
+        if (mudou)
+            await db.query(
+                `UPDATE messages SET body = $2, edited_at = now(),
+                   original_body = COALESCE(original_body, body) WHERE id = $1`,
+                [atual.id, text],
+            );
         const {
             rows: [mensagem],
         } = await db.query(
-            `INSERT INTO messages (contact_id, direction, body, sent_at)
-       VALUES ($1, 'out', $2, $3)
-       RETURNING *`,
-            [contatoId, texto, enviadoEm],
+            `SELECT ${COLUNAS_MENSAGEM} FROM messages m WHERE m.id = $1`,
+            [atual.id],
         );
-        return { mensagem, contato };
+        if (!mudou) return { mudou, mensagem };
+
+        // A lista de conversas mostra a última mensagem: só muda se for esta
+        const {
+            rows: [contato],
+        } = await db.query(
+            `UPDATE contacts SET last_message_preview = CASE
+               WHEN (SELECT id FROM messages WHERE contact_id = $1
+                     ORDER BY sent_at DESC, id DESC LIMIT 1) = $2
+               THEN left($3, 120) ELSE last_message_preview END, updated_at = now()
+             WHERE id = $1 RETURNING ${COLUNAS_CONTATO}`,
+            [atual.contact_id, atual.id, previaDaMensagem(mensagem)],
+        );
+        return { mudou, mensagem, contato };
     });
+}
+
+export const reacaoValida = (emoji) =>
+    emoji === null ||
+    (typeof emoji === "string" &&
+        emoji.length <= 30 &&
+        /^\p{RGI_Emoji}$/v.test(emoji));
+
+// Uma reação por mensagem, como no WhatsApp: outra troca, null tira. Devolve null se não achar
+export async function reagir({ mensagemId, phone, emoji }) {
+    const {
+        rows: [mensagem],
+    } = await pool.query(
+        `UPDATE messages m SET reaction = $3 FROM contacts c
+         WHERE m.id = $1 AND c.id = m.contact_id AND c.phone = $2
+         RETURNING ${COLUNAS_MENSAGEM}`,
+        [mensagemId, phone, emoji],
+    );
+    return mensagem ?? null;
 }
 
 export function apagarMensagem(contatoId, mensagemId) {

@@ -1,11 +1,24 @@
 import { Worker, UnrecoverableError } from "bullmq";
-import { NOME_FILA, NOME_FILA_TRANSCRICAO, filaTranscricao } from "./queue.js";
+import {
+    NOME_FILA,
+    NOME_FILA_ANALISES,
+    NOME_FILA_TEMPERATURAS,
+    NOME_FILA_TRANSCRICAO,
+    filaAnalises,
+    filaTemperaturas,
+    filaTranscricao,
+} from "./queue.js";
 import { criarConexaoRedis } from "./redis.js";
 import { pool } from "./db.js";
 import { salvarMensagemEntrada } from "./messages.js";
-import { avisarNovaMensagem, avisarMensagemAtualizada } from "./avisos.js";
-import { buscarAudio, salvarTranscricao } from "./midia.js";
-import { iaDisponivel } from "./ia.js";
+import { avisarNovaMensagem } from "./avisos.js";
+import {
+    guardarTranscricao,
+    processarAnalise,
+    processarNovaMensagem,
+} from "./analises.js";
+import { buscarAudio } from "./midia.js";
+import { processarTemperatura } from "./temperatura.js";
 import { transcrever } from "./transcricao.js";
 
 const worker = new Worker(
@@ -14,8 +27,7 @@ const worker = new Worker(
         const resultado = await salvarMensagemEntrada(tarefa.data);
         if (!resultado.duplicada) {
             avisarNovaMensagem(resultado);
-            const { midia } = resultado.mensagem;
-            if (midia?.tipo === "audio") await pedirTranscricao(midia.id);
+            await processarNovaMensagem(resultado.mensagem);
         }
         return { duplicada: resultado.duplicada };
     },
@@ -24,29 +36,6 @@ const worker = new Worker(
         concurrency: Number(process.env.WORKER_CONCURRENCY) || 20,
     },
 );
-
-async function guardarTranscricao(midiaId, resultado) {
-    const mensagem = await salvarTranscricao(midiaId, resultado);
-    if (mensagem) avisarMensagemAtualizada(mensagem);
-}
-
-// A mensagem já foi salva: se a fila falhar, só a transcrição fica com erro
-async function pedirTranscricao(midiaId) {
-    if (!iaDisponivel())
-        return guardarTranscricao(midiaId, {
-            status: "erro",
-            erro: "IA não configurada",
-        });
-    try {
-        await filaTranscricao.add("transcrever", { midiaId });
-    } catch (err) {
-        console.error("Transcrição:", err.message);
-        await guardarTranscricao(midiaId, {
-            status: "erro",
-            erro: "fila indisponível",
-        });
-    }
-}
 
 const transcritor = new Worker(
     NOME_FILA_TRANSCRICAO,
@@ -78,6 +67,33 @@ transcritor.on("failed", (tarefa, err) =>
 );
 transcritor.on("error", (err) => console.error("Transcritor:", err.message));
 
+const analista = new Worker(
+    NOME_FILA_ANALISES,
+    (tarefa) => processarAnalise(tarefa.data),
+    { connection: criarConexaoRedis(), concurrency: 3 },
+);
+analista.on("failed", (tarefa, err) =>
+    console.error(`✖ análise ${tarefa?.data.contatoId}: ${err.message}`),
+);
+analista.on("error", (err) => console.error("Analista:", err.message));
+
+const classificador = new Worker(
+    NOME_FILA_TEMPERATURAS,
+    async (tarefa) => {
+        try {
+            await processarTemperatura(tarefa.data);
+        } catch (err) {
+            // Chave errada ou conteúdo recusado: tentar de novo não resolve
+            throw err.definitivo ? new UnrecoverableError(err.message) : err;
+        }
+    },
+    { connection: criarConexaoRedis(), concurrency: 5 },
+);
+classificador.on("failed", (tarefa, err) =>
+    console.error(`✖ temperatura ${tarefa?.data.contatoId}: ${err.message}`),
+);
+classificador.on("error", (err) => console.error("Classificador:", err.message));
+
 worker.on("ready", () => console.log("Worker pronto, esperando mensagens..."));
 worker.on("completed", (tarefa, resultado) =>
     console.log(
@@ -93,8 +109,17 @@ worker.on("error", (err) => console.error("Worker:", err.message));
 
 async function desligar() {
     console.log("Desligando o worker...");
-    await Promise.all([worker.close(), transcritor.close()]);
-    await filaTranscricao.close();
+    await Promise.all([
+        worker.close(),
+        transcritor.close(),
+        analista.close(),
+        classificador.close(),
+    ]);
+    await Promise.all([
+        filaTranscricao.close(),
+        filaAnalises.close(),
+        filaTemperaturas.close(),
+    ]);
     await pool.end();
     process.exit(0);
 }

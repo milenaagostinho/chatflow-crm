@@ -32,9 +32,30 @@ export default function Midia({ midia }) {
   );
 }
 
+// Foto por cima da tela inteira. "arquivo" é o nome usado ao baixar
+export function FotoAmpliada({ url, nome, baixar = url, arquivo = nome, onFechar }) {
+  return (
+    <dialog
+      className="midia-modal"
+      aria-label={nome}
+      ref={(d) => d && !d.open && d.showModal()}
+      onClose={onFechar}
+      onClick={(e) => e.target.tagName !== 'IMG' && !e.target.closest('header') && onFechar()}
+    >
+      <header>
+        <span>{nome}</span>
+        <a href={baixar} download={arquivo} aria-label="Baixar foto"><Icone nome="baixar" /></a>
+        <button type="button" aria-label="Fechar foto" onClick={onFechar}><Icone nome="fechar" /></button>
+      </header>
+      <div>
+        <img src={url} alt={`Foto: ${nome}`} />
+      </div>
+    </dialog>
+  );
+}
+
 function Foto({ url, midia }) {
   const [aberta, setAberta] = useState(false);
-  const fechar = () => setAberta(false);
 
   return (
     // Os cliques daqui não chegam ao balão (no CRM, clicar nele seleciona a mensagem)
@@ -43,22 +64,12 @@ function Foto({ url, midia }) {
         <img src={url} alt={`Foto: ${midia.nome}`} />
       </button>
       {aberta && (
-        <dialog
-          className="midia-modal"
-          aria-label={midia.nome}
-          ref={(d) => d && !d.open && d.showModal()}
-          onClose={fechar}
-          onClick={(e) => e.target.tagName !== 'IMG' && !e.target.closest('header') && fechar()}
-        >
-          <header>
-            <span>{midia.nome}</span>
-            <a href={midia.url ?? `${url}?baixar=1`} download={midia.nome} aria-label="Baixar foto"><Icone nome="baixar" /></a>
-            <button type="button" aria-label="Fechar foto" onClick={fechar}><Icone nome="fechar" /></button>
-          </header>
-          <div>
-            <img src={url} alt={`Foto: ${midia.nome}`} />
-          </div>
-        </dialog>
+        <FotoAmpliada
+          url={url}
+          nome={midia.nome}
+          baixar={midia.url ?? `${url}?baixar=1`}
+          onFechar={() => setAberta(false)}
+        />
       )}
     </div>
   );
