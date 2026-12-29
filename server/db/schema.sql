@@ -212,3 +212,6 @@ BEGIN
     UPDATE contacts SET temperature_source = 'manual' WHERE temperature IS NOT NULL;
   END IF;
 END $$;
+
+-- Painel: mensagens por período
+CREATE INDEX IF NOT EXISTS idx_messages_sent ON messages (sent_at);

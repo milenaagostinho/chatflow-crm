@@ -368,38 +368,142 @@ export async function apagarTarefa(id) {
 
 /* ---------- Painel ---------- */
 
-export async function montarPainel() {
-    const [geral, etapas, temperaturas, origens, tarefas] = await Promise.all([
+// Os números de cada dia, no fuso de quem está olhando. "$1" = fuso, "$2" = quantos dias
+const PERIODO = `periodo AS (
+  SELECT date_trunc('day', now() AT TIME ZONE $1) - ($2::int - 1) * interval '1 day' AS inicio
+)`;
+
+// Compara com o período anterior, do mesmo tamanho
+function atualEAnterior(coluna, valor, condicao = "true") {
+    const quando = `${coluna} AT TIME ZONE $1`;
+    return `
+      ${valor} FILTER (WHERE ${condicao} AND ${quando} >= inicio) AS atual,
+      ${valor} FILTER (WHERE ${condicao} AND ${quando} < inicio
+        AND ${quando} >= inicio - $2::int * interval '1 day') AS anterior`;
+}
+
+// O Postgres devolve contagens grandes como texto
+const emNumeros = ({ atual, anterior }) => ({
+    atual: Number(atual),
+    anterior: Number(anterior),
+});
+
+export async function montarPainel({ dias, fuso }) {
+    const periodo = [fuso, dias];
+    const contar = (coluna) =>
+        pool.query(
+            `SELECT ${coluna} AS chave, count(*)::int AS total FROM contacts GROUP BY 1`,
+        );
+
+    const [
+        leads,
+        recebidas,
+        vendas,
+        resposta,
+        porDia,
+        horarios,
+        agora,
+        tarefas,
+        etapas,
+        temperaturas,
+        origens,
+        equipe,
+    ] = await Promise.all([
+        pool.query(
+            `WITH ${PERIODO} SELECT ${atualEAnterior("created_at", "count(*)")}
+             FROM contacts, periodo`,
+            periodo,
+        ),
+        pool.query(
+            `WITH ${PERIODO} SELECT ${atualEAnterior("sent_at", "count(*)")}
+             FROM messages, periodo WHERE direction = 'in'`,
+            periodo,
+        ),
+        pool.query(
+            `WITH ${PERIODO} SELECT ${atualEAnterior("stage_changed_at", "sum(deal_value)", "stage = 'ganho'")},
+               count(*) FILTER (WHERE stage = 'ganho' AND stage_changed_at AT TIME ZONE $1 >= inicio)::int AS ganhos,
+               count(*) FILTER (WHERE stage = 'perdido' AND stage_changed_at AT TIME ZONE $1 >= inicio)::int AS perdidos
+             FROM contacts, periodo`,
+            periodo,
+        ),
+        // Do primeiro "oi" de cada sequência do cliente até a resposta. A mediana não se deixa levar por um caso extremo
+        pool.query(
+            `WITH ${PERIODO}, perguntas AS (
+               SELECT contact_id, sent_at, direction,
+                 lag(direction) OVER (PARTITION BY contact_id ORDER BY sent_at, id) AS antes
+               FROM messages
+             ), esperas AS (
+               SELECT p.sent_at, extract(epoch FROM r.sent_at - p.sent_at)::float8 AS segundos
+               FROM perguntas p CROSS JOIN LATERAL (
+                 SELECT sent_at FROM messages m
+                 WHERE m.contact_id = p.contact_id AND m.direction = 'out' AND m.sent_at >= p.sent_at
+                 ORDER BY sent_at LIMIT 1) r
+               WHERE p.direction = 'in' AND p.antes IS DISTINCT FROM 'in'
+             )
+             SELECT ${atualEAnterior("sent_at", "percentile_cont(0.5) WITHIN GROUP (ORDER BY segundos)")}
+             FROM esperas, periodo`,
+            periodo,
+        ),
+        pool.query(
+            `WITH ${PERIODO}, dias AS (
+               SELECT inicio + n * interval '1 day' AS dia FROM periodo, generate_series(0, $2::int - 1) n
+             )
+             SELECT to_char(dia, 'YYYY-MM-DD') AS dia,
+               (SELECT count(*)::int FROM messages WHERE direction = 'in'
+                 AND sent_at >= dia AT TIME ZONE $1 AND sent_at < (dia + interval '1 day') AT TIME ZONE $1) AS recebidas,
+               (SELECT count(*)::int FROM messages WHERE direction = 'out'
+                 AND sent_at >= dia AT TIME ZONE $1 AND sent_at < (dia + interval '1 day') AT TIME ZONE $1) AS enviadas,
+               (SELECT count(*)::int FROM contacts
+                 WHERE created_at >= dia AT TIME ZONE $1 AND created_at < (dia + interval '1 day') AT TIME ZONE $1) AS leads
+             FROM dias ORDER BY dias.dia`,
+            periodo,
+        ),
+        pool.query(
+            `WITH ${PERIODO}
+             SELECT extract(dow FROM sent_at AT TIME ZONE $1)::int AS dia,
+               floor(extract(hour FROM sent_at AT TIME ZONE $1) / 3)::int AS faixa, count(*)::int AS total
+             FROM messages, periodo
+             WHERE direction = 'in' AND sent_at AT TIME ZONE $1 >= inicio GROUP BY 1, 2`,
+            periodo,
+        ),
         pool.query(
             `SELECT count(*)::int AS contatos,
-               count(*) FILTER (WHERE created_at >= now() - interval '7 days')::int AS novos,
-               count(*) FILTER (WHERE unread_count > 0)::int AS sem_resposta,
+               count(*) FILTER (WHERE unread_count > 0)::int AS nao_lidas,
                coalesce(sum(deal_value) FILTER (WHERE stage NOT IN ('ganho', 'perdido')), 0)::float8 AS em_aberto,
-               coalesce(sum(deal_value) FILTER (WHERE stage = 'ganho'), 0)::float8 AS ganho,
-               count(*) FILTER (WHERE stage = 'ganho')::int AS ganhos,
-               count(*) FILTER (WHERE stage = 'perdido')::int AS perdidos
+               count(*) FILTER (WHERE stage NOT IN ('ganho', 'perdido') AND deal_value > 0)::int AS negocios
              FROM contacts`,
-        ),
-        pool.query(
-            "SELECT stage AS chave, count(*)::int AS total FROM contacts GROUP BY 1",
-        ),
-        pool.query(
-            "SELECT temperature AS chave, count(*)::int AS total FROM contacts GROUP BY 1",
-        ),
-        pool.query(
-            "SELECT source AS chave, count(*)::int AS total FROM contacts GROUP BY 1",
         ),
         pool.query(
             `SELECT count(*)::int AS abertas,
                count(*) FILTER (WHERE due_at < now())::int AS atrasadas
              FROM tasks WHERE done_at IS NULL`,
         ),
+        pool.query(
+            "SELECT stage AS chave, count(*)::int AS total, sum(deal_value)::float8 AS valor FROM contacts GROUP BY 1",
+        ),
+        contar("temperature"),
+        contar("source"),
+        pool.query(
+            `SELECT u.id, u.name, count(c.id)::int AS total
+             FROM users u LEFT JOIN contacts c ON c.assigned_to = u.id AND c.status <> 'fechado'
+             GROUP BY u.id ORDER BY total DESC, lower(u.name) LIMIT 8`,
+        ),
     ]);
     return {
-        ...geral.rows[0],
+        leads: emNumeros(leads.rows[0]),
+        recebidas: emNumeros(recebidas.rows[0]),
+        vendas: {
+            ...vendas.rows[0],
+            ...emNumeros(vendas.rows[0]),
+        },
+        resposta: resposta.rows[0],
+        porDia: porDia.rows,
+        horarios: horarios.rows,
+        agora: agora.rows[0],
         tarefas: tarefas.rows[0],
         etapas: etapas.rows,
         temperaturas: temperaturas.rows,
         origens: origens.rows,
+        equipe: equipe.rows,
     };
 }

@@ -364,7 +364,22 @@ crm.get("/funil", async (req, res) => {
     res.json(await montarFunil(filtro));
 });
 
-crm.get("/painel", async (req, res) => res.json(await montarPainel()));
+function fusoValido(fuso) {
+    try {
+        new Intl.DateTimeFormat("pt-BR", { timeZone: fuso });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+crm.get("/painel", async (req, res) => {
+    const dias = Number(req.query.dias ?? 30);
+    const fuso = req.query.fuso ?? "America/Sao_Paulo";
+    if (![7, 30, 90].includes(dias) || typeof fuso !== "string" || !fusoValido(fuso))
+        return res.status(400).json({ erros: ["dias ou fuso inválido"] });
+    res.json(await montarPainel({ dias, fuso }));
+});
 
 /* ---------- Histórico e notas ---------- */
 

@@ -1309,6 +1309,7 @@ function Balao({ mensagem, comPonta, lida, onReenviar, acoes }) {
 function AcoesDaMensagem({ mensagem, favorita, acoes }) {
   const [menu, setMenu] = useState(''); // '', 'abaixo' ou 'acima'
   const [reagindo, setReagindo] = useState(false); // o que abriu: as reações ou as opções
+  const [esquerda, setEsquerda] = useState(0);
   const caixa = useRef(null);
   const { chave, body } = mensagem;
   const textoFavoritar = favorita ? 'Desfavoritar' : 'Favoritar';
@@ -1330,6 +1331,13 @@ function AcoesDaMensagem({ mensagem, favorita, acoes }) {
     const lado = reacoes
       ? (top < 130 ? 'abaixo' : 'acima')
       : (window.innerHeight - bottom < 230 ? 'acima' : 'abaixo');
+    // Alinhado com os botões, mas sem sair da conversa em telas estreitas
+    const largura = reacoes ? 262 : 214;
+    const botoes = caixa.current.getBoundingClientRect();
+    const conversa = caixa.current.closest('main').getBoundingClientRect();
+    const ideal = mensagem.direction === 'in' ? botoes.right - largura : botoes.left;
+    const dentro = Math.max(conversa.left + 8, Math.min(ideal, conversa.right - largura - 8));
+    setEsquerda(dentro - botoes.left);
     setMenu(menu && reagindo === reacoes ? '' : lado);
     setReagindo(reacoes);
   }
@@ -1357,6 +1365,7 @@ function AcoesDaMensagem({ mensagem, favorita, acoes }) {
       )}
       <button
         type="button"
+        className="wa-favoritar"
         aria-label={`${textoFavoritar} mensagem`}
         aria-pressed={favorita}
         title={textoFavoritar}
@@ -1368,7 +1377,7 @@ function AcoesDaMensagem({ mensagem, favorita, acoes }) {
         <Icone nome="pontos" />
       </button>
       {menu && reagindo && (
-        <div className={`wa-opcoes wa-reacoes ${menu}`} role="group" aria-label="Reações">
+        <div className={`wa-opcoes wa-reacoes ${menu}`} style={{ left: esquerda }} role="group" aria-label="Reações">
           {REACOES.map((emoji) => (
             <button
               key={emoji}
@@ -1383,7 +1392,7 @@ function AcoesDaMensagem({ mensagem, favorita, acoes }) {
         </div>
       )}
       {menu && !reagindo && (
-        <div className={`wa-opcoes ${menu}`}>
+        <div className={`wa-opcoes ${menu}`} style={{ left: esquerda }}>
           <button type="button" onClick={() => escolher(() => acoes.onDados(chave))}><Icone nome="info" />Dados da mensagem</button>
           <button type="button" onClick={() => escolher(() => acoes.onFavoritar(chave))}>
             <Icone nome={favorita ? 'favorita' : 'estrela'} />{textoFavoritar}

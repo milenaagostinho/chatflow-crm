@@ -62,7 +62,7 @@ export function BalaoLead({
             </Popover.Arrow>
             <Popover.Dialog
                 aria-label={`Resumo de ${contato.name}`}
-                className="flex flex-col gap-3.5 p-4 text-sm outline-none"
+                className="flex max-h-[inherit] flex-col gap-3.5 overflow-y-auto rounded-[inherit] p-4 text-sm outline-none scrollbar *:shrink-0"
             >
                 <header className="flex items-center gap-3">
                     <Avatar contato={contato} online={online} />
@@ -103,21 +103,9 @@ export function BalaoLead({
                 {mensagens.length > 0 && (
                     <section>
                         <h3 className="text-xs text-muted">Últimas mensagens</h3>
-                        <ul className="mt-1 flex flex-col gap-1">
+                        <ul className="mt-1.5 flex flex-col gap-1.5">
                             {mensagens.map((m) => (
-                                <li key={m.id} className="flex items-baseline gap-2">
-                                    <span className="line-clamp-2 flex-1 wrap-anywhere">
-                                        <b className="font-medium">
-                                            {m.direction === "in"
-                                                ? "Cliente: "
-                                                : "Equipe: "}
-                                        </b>
-                                        {m.previa}
-                                    </span>
-                                    <time className="text-xs text-muted tabular-nums">
-                                        {formatarQuando(m.sent_at)}
-                                    </time>
-                                </li>
+                                <Balaozinho key={m.id} mensagem={m} />
                             ))}
                         </ul>
                     </section>
@@ -152,7 +140,8 @@ export function BalaoLead({
                     )}
                 </dl>
 
-                <footer className="flex gap-2">
+                {/* Os botões ficam à vista mesmo quando o resto precisa rolar */}
+                <footer className="sticky -bottom-4 -mx-4 -mt-1 -mb-4 flex gap-2 bg-overlay px-4 pt-1 pb-4">
                     <Button size="sm" className="flex-1" onPress={onConversa}>
                         <Icone nome="conversas" />
                         Ir para a conversa
@@ -163,5 +152,27 @@ export function BalaoLead({
                 </footer>
             </Popover.Dialog>
         </Popover.Content>
+    );
+}
+
+// Como na conversa: cliente à esquerda, equipe à direita
+function Balaozinho({ mensagem: { direction, previa, sent_at } }) {
+    const daEquipe = direction === "out";
+    return (
+        <li
+            className={`max-w-[85%] rounded-2xl px-3 py-1.5 text-[13px] ${
+                daEquipe
+                    ? "self-end rounded-br-md bg-accent text-accent-foreground"
+                    : "self-start rounded-bl-md bg-surface-tertiary"
+            }`}
+        >
+            <span className="sr-only">{daEquipe ? "Equipe: " : "Cliente: "}</span>
+            <span className="line-clamp-3 wrap-anywhere">{previa}</span>
+            <time
+                className={`block text-right text-[10px] tabular-nums ${daEquipe ? "opacity-85" : "text-muted"}`}
+            >
+                {formatarQuando(sent_at)}
+            </time>
+        </li>
     );
 }

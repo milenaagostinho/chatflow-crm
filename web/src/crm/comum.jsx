@@ -54,12 +54,6 @@ export function formatarQuando(data) {
         : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
 }
 
-export function formatarTempoDesde(data) {
-    const dias = Math.floor((Date.now() - new Date(data)) / 86400000);
-    if (dias < 1) return "hoje";
-    return dias === 1 ? "há 1 dia" : `há ${dias} dias`;
-}
-
 export const formatarDataHora = (data) =>
     new Date(data).toLocaleString("pt-BR", {
         day: "2-digit",

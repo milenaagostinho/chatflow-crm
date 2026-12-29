@@ -393,7 +393,7 @@ function Central({ usuario, onUsuario, tema, trocarTema }) {
             });
             aplicarContato(contato);
             if (atendenteId && atendenteId !== usuario.id)
-                toast.success(`${contato.owner} foi avisado da conversa com ${name}`);
+                toast.success(`${contato.owner} recebeu a conversa com ${name}`);
         } catch (erro) {
             toast.danger(`Não foi possível repassar: ${erro.message}`);
         }
@@ -894,7 +894,7 @@ function Central({ usuario, onUsuario, tema, trocarTema }) {
             {tela === "tarefas" && (
                 <Tarefas versao={versao} onAbrirFicha={abrirFicha} />
             )}
-            {tela === "painel" && <Painel versao={versao} />}
+            {tela === "painel" && <Painel versao={versao} usuario={usuario} />}
             {tela === "atendentes" &&
                 (admin ? (
                     <Atendentes usuario={usuario} versao={equipeLida} />

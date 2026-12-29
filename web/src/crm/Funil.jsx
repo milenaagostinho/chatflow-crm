@@ -12,10 +12,8 @@ import {
     TEMPERATURAS,
     Tela,
     Temperatura,
-    formatarDataHora,
     formatarDinheiro,
     formatarQuando,
-    formatarTempoDesde,
     montarBusca,
     useDados,
     useEspera,
@@ -259,16 +257,8 @@ function Cartao({ contato, online, aberto, onSoltar, onAbrir, onMover }) {
                     <Etiquetas tags={contato.tags} />
                 </div>
             )}
-            <footer className="flex items-center justify-between gap-2 border-t border-separator pt-2 text-xs text-muted">
-                <span className="truncate">
-                    {contato.owner ?? "Sem responsável"}
-                </span>
-                <span
-                    className="shrink-0"
-                    title={`Nesta etapa desde ${formatarDataHora(contato.stage_changed_at)}`}
-                >
-                    Na etapa {formatarTempoDesde(contato.stage_changed_at)}
-                </span>
+            <footer className="truncate border-t border-separator pt-2 text-xs text-muted">
+                {contato.owner ?? "Sem responsável"}
             </footer>
         </li>
     );
