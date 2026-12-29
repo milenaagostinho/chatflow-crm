@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
+    "test": "node --test --test-concurrency=1 --test-reporter=spec \"test/**/*.test.js\"",
     "api": "node --env-file-if-exists=../.env --watch src/api.js",
     "worker": "node --env-file-if-exists=../.env --watch src/worker.js",
     "migrate": "node --env-file-if-exists=../.env src/migrate.js",

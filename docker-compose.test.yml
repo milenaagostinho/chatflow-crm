@@ -1,0 +1,142 @@
+# Testes automatizados, com bancos e filas próprios: não mexem nos dados do CRM e podem rodar com ele no ar
+#
+#   docker compose -f docker-compose.test.yml build
+#   docker compose -f docker-compose.test.yml run --rm testes      API, worker, permissões, tempo real e IA
+#   docker compose -f docker-compose.test.yml run --rm telas       simulador e CRM no navegador
+#   docker compose -f docker-compose.test.yml run --rm carga       muitas mensagens ao mesmo tempo (k6)
+#   docker compose -f docker-compose.test.yml down
+
+name: chatflow-crm-testes
+
+x-postgres: &postgres
+  image: postgres:17-alpine
+  environment:
+    POSTGRES_USER: crm
+    POSTGRES_PASSWORD: crm
+    POSTGRES_DB: crm_teste # os testes só rodam em um banco terminado em _teste
+  tmpfs: /var/lib/postgresql/data # fica na memória e some no fim
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U crm -d crm_teste"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+x-redis: &redis
+  image: redis:7-alpine
+  command: ["redis-server", "--save", "", "--maxmemory-policy", "noeviction"]
+  healthcheck:
+    test: ["CMD", "redis-cli", "ping"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+# O mesmo back-end do CRM, com uma IA falsa no lugar do Gemini
+x-backend: &backend
+  build: ./server
+  environment:
+    DATABASE_URL: postgres://crm:crm@postgres-telas:5432/crm_teste
+    REDIS_URL: redis://redis-telas:6379
+    PORT: 3001
+    AI_BASE_URL: http://ia-falsa:9999/generativelanguage.googleapis.com/v1beta/openai
+    AI_MODEL: modelo-falso
+
+services:
+  # ---------- Servidor ----------
+  postgres: *postgres
+  redis: *redis
+
+  testes:
+    build:
+      context: ./server
+      dockerfile: test/Dockerfile
+    environment:
+      DATABASE_URL: postgres://crm:crm@postgres:5432/crm_teste
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # ---------- Telas: o sistema inteiro, com 2 APIs e Nginx, como no docker-compose.yml ----------
+  postgres-telas: *postgres
+  redis-telas: *redis
+
+  ia-falsa:
+    image: node:26-alpine
+    command: ["node", "/ia-falsa.mjs"]
+    init: true
+    volumes:
+      - ./testes-de-tela/ia-falsa.mjs:/ia-falsa.mjs:ro
+
+  migrate:
+    <<: *backend
+    command: ["node", "src/migrate.js"]
+    depends_on:
+      postgres-telas:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    command: ["node", "src/api.js"]
+    deploy:
+      replicas: 2
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis-telas:
+        condition: service_healthy
+      ia-falsa:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3001/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  worker:
+    <<: *backend
+    command: ["node", "src/worker.js"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis-telas:
+        condition: service_healthy
+
+  web:
+    build: ./web
+    depends_on:
+      api:
+        condition: service_healthy
+
+  telas:
+    build: ./testes-de-tela
+    init: true
+    ipc: host # o Chromium precisa de mais memória compartilhada do que o Docker dá
+    network_mode: service:web # o navegador só libera o microfone em localhost
+    environment:
+      ENDERECO: http://localhost
+      DATABASE_URL: postgres://crm:crm@postgres-telas:5432/crm_teste
+      CI: "${CI:-}"
+    volumes:
+      - ./testes-de-tela/resultado:/app/resultado # fotos e gravações do que falhar
+    depends_on:
+      web:
+        condition: service_started
+      worker:
+        condition: service_started
+
+  # ---------- Carga: o mesmo sistema das telas, com muitas mensagens ao mesmo tempo ----------
+  carga:
+    image: grafana/k6:2.4.0
+    command: ["run", "/load-test/mensagens.js"]
+    environment:
+      ENDERECO: http://web
+      PICO: "${PICO:-300}" # mensagens por segundo no pico
+    volumes:
+      - ./load-test:/load-test:ro
+    depends_on:
+      web:
+        condition: service_started
+      worker:
+        condition: service_started

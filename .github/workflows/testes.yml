@@ -1,0 +1,40 @@
+# Roda todos os testes a cada push e pull request. O resultado aparece na aba Actions e no selo do README
+name: Testes
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    name: ${{ matrix.nome }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false # se um falhar, ainda quero ver o outro
+      matrix:
+        include:
+          - nome: Servidor
+            servico: testes
+          - nome: Telas
+            servico: telas
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Rodar os testes
+        run: docker compose -f docker-compose.test.yml run --rm ${{ matrix.servico }}
+
+      - name: Mostrar os registros dos serviços
+        if: failure()
+        run: docker compose -f docker-compose.test.yml logs --no-color --tail 200
+
+      - name: Guardar fotos e gravações do que falhou
+        if: failure() && matrix.servico == 'telas'
+        uses: actions/upload-artifact@v7
+        with:
+          name: resultado-das-telas
+          path: testes-de-tela/resultado
+          if-no-files-found: ignore

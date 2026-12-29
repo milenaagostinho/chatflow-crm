@@ -48,7 +48,7 @@ app.use(express.json({ limit: "100kb" }));
 
 app.get("/health", async (req, res) => {
     const [fila] = await Promise.all([
-        comTempoLimite(filaMensagens.getJobCounts("wait", "active", "failed")),
+        comTempoLimite(filaMensagens.getJobCounts("wait", "active", "delayed", "failed")),
         comTempoLimite(pool.query("SELECT 1")),
     ]);
     res.json({ ok: true, servidor: hostname(), fila });
